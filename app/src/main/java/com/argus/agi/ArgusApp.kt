@@ -19,6 +19,7 @@ import com.argus.agi.model.ArgusNeuralEngine
 import com.argus.agi.model.EngineConfig
 import com.argus.agi.model.GenesisModelManager
 import com.argus.agi.model.TrainingManager
+import com.argus.agi.service.ArgusForegroundService
 import com.argus.agi.model.WorldModel
 import com.argus.agi.sensor.DeviceGuard
 import com.argus.agi.sensor.HardwareProfile
@@ -121,7 +122,8 @@ class ArgusApp : Application() {
                 neuralEngine = neuralEngine,
                 deviceGuard = deviceGuard,
                 worldModel = worldModel,
-                repository = repository
+                repository = repository,
+                initiallyPaused = ArgusForegroundService.isTrainingPausedByUser(instance)
             )
         }
         val trainingManager: TrainingManager get() = _trainingManager.value

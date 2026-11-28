@@ -110,6 +110,15 @@ class ArgusAppRobolectricTest {
                 hasQueuedWork = true
             )
         )
+        assertFalse(
+            shouldReleaseVulkanResidencyForMemoryPressure(
+                managerClosed = false,
+                hasCurrentItem = false,
+                hasActiveDocument = false,
+                hasQueuedWork = false,
+                hasDurableWork = true
+            )
+        )
         assertTrue(
             shouldReleaseVulkanResidencyForMemoryPressure(
                 managerClosed = false,
@@ -130,6 +139,23 @@ class ArgusAppRobolectricTest {
 
         ArgusForegroundService.clearUserStopped(context)
         assertFalse(ArgusForegroundService.isUserStopped(context))
+    }
+
+    @Test
+    fun persistedUserPauseAndStopKeepARecreatedManagerPaused() {
+        ArgusForegroundService.clearUserStopped(context)
+        ArgusForegroundService.clearUserPaused(context)
+        assertFalse(ArgusForegroundService.isTrainingPausedByUser(context))
+
+        ArgusForegroundService.setUserPaused(context)
+        assertTrue(ArgusForegroundService.isTrainingPausedByUser(context))
+
+        ArgusForegroundService.clearUserPaused(context)
+        ArgusForegroundService.setUserStopped(context)
+        assertTrue(ArgusForegroundService.isTrainingPausedByUser(context))
+
+        ArgusForegroundService.clearUserStopped(context)
+        assertFalse(ArgusForegroundService.isTrainingPausedByUser(context))
     }
 
     @Test

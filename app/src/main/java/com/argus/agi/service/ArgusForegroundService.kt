@@ -172,6 +172,7 @@ class ArgusForegroundService : Service() {
         // resumes/starts training from the UI (ArgusViewModel).
         private const val PREFERENCES_NAME = "argus_foreground_service"
         private const val KEY_USER_STOPPED = "user_stopped_background_service"
+        private const val KEY_USER_PAUSED = "user_paused_training"
 
         /**
          * The workload is declared as specialUse in the merged application manifest.
@@ -226,6 +227,27 @@ class ArgusForegroundService : Service() {
                 .apply()
         }
 
+        internal fun isUserPaused(context: Context): Boolean =
+            context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+                .getBoolean(KEY_USER_PAUSED, false)
+
+        internal fun setUserPaused(context: Context) {
+            context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean(KEY_USER_PAUSED, true)
+                .apply()
+        }
+
+        internal fun clearUserPaused(context: Context) {
+            context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean(KEY_USER_PAUSED, false)
+                .apply()
+        }
+
+        internal fun isTrainingPausedByUser(context: Context): Boolean =
+            isUserStopped(context) || isUserPaused(context)
+
         internal fun clearUserStopped(context: Context) {
             context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
                 .edit()
@@ -254,12 +276,14 @@ class ArgusForegroundService : Service() {
          */
         fun requestStop(context: Context) {
             setUserStopped(context)
+            setUserPaused(context)
             pauseTrainingIfRunning(context)
             val intent = Intent(context, ArgusForegroundService::class.java)
             context.stopService(intent)
         }
 
         private fun pauseTrainingIfRunning(context: Context) {
+            setUserPaused(context)
             val app = context.applicationContext as? ArgusApp ?: return
             if (app.coreInitializationState.value !is ArgusCoreInitializationState.Ready) return
             if (!ArgusApp.isTrainingManagerInitialized()) return
@@ -343,6 +367,7 @@ class ArgusForegroundService : Service() {
             // User stop from the notification action: latch the choice and pause training
             // before tearing the service down, so the stop is real and stays stopped.
             setUserStopped(this)
+            setUserPaused(this)
             pauseTrainingIfRunning(this)
             trainingWakeLock?.release()
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -385,7 +410,13 @@ class ArgusForegroundService : Service() {
             val app = application as? ArgusApp
             if (app?.coreInitializationState?.value is ArgusCoreInitializationState.Ready) {
                 runCatching {
-                    ArgusApp.trainingManager.togglePauseTraining()
+                    val trainingManager = ArgusApp.trainingManager
+                    if (trainingManager.isTrainingPaused.value) {
+                        clearUserPaused(this)
+                    } else {
+                        setUserPaused(this)
+                    }
+                    trainingManager.togglePauseTraining()
                 }.onFailure { error ->
                     ArgusDiagnosticBridge.error(TAG, "Could not toggle training from the foreground notification.", error)
                 }
@@ -439,6 +470,7 @@ class ArgusForegroundService : Service() {
             }
             if (!ArgusApp.isTrainingManagerInitialized()) return@launch
             val trainingManager = ArgusApp.trainingManager
+            trainingManager.ensureBackgroundTrainingWorker()
             val trainingObservation = combine(
                 trainingManager.isTrainingPaused,
                 trainingManager.currentTrainingItem,

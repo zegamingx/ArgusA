@@ -7,6 +7,7 @@ import com.argus.agi.data.local.ArgusDatabase
 import com.argus.agi.data.local.entity.CorpusChunkEntity
 import com.argus.agi.data.local.entity.CorpusDocumentEntity
 import com.argus.agi.data.local.entity.TrainingReplaySessionEntity
+import com.argus.agi.data.local.entity.TrainingItemEntity
 import com.argus.agi.model.TrainingData
 import com.argus.agi.model.TrainingStatus
 import com.argus.agi.model.WorldEntity
@@ -45,6 +46,44 @@ class ArgusRepositoryReplaySessionTest {
     @After
     fun tearDown() {
         database.close()
+    }
+
+    @Test
+    fun unfinishedTrainingWorkQueryIncludesEveryNonTerminalQueueState() = runBlocking {
+        val unfinishedStatuses = listOf(
+            "PERSISTING",
+            "QUEUED",
+            "TRAINING",
+            "OPTIMIZER_COMMITTED"
+        )
+
+        unfinishedStatuses.forEachIndexed { index, status ->
+            val item = TrainingItemEntity(
+                id = "unfinished-$index",
+                source = "memory-trim-test",
+                title = "Unfinished $status",
+                content = "Durable queue state must protect Vulkan residency.",
+                status = status
+            )
+            database.trainingQueueDao().insertItem(item)
+
+            assertTrue(
+                "$status must count as unfinished durable training work.",
+                repository.hasUnfinishedTrainingWork()
+            )
+            database.trainingQueueDao().deleteItem(item.id)
+        }
+
+        database.trainingQueueDao().insertItem(
+            TrainingItemEntity(
+                id = "completed-item",
+                source = "memory-trim-test",
+                title = "Completed item",
+                content = "Terminal queue rows do not block memory trimming.",
+                status = "COMPLETED"
+            )
+        )
+        assertFalse(repository.hasUnfinishedTrainingWork())
     }
 
     @Test

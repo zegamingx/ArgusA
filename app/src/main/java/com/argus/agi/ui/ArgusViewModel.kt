@@ -400,6 +400,12 @@ class ArgusViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleTrainingPause() {
         val resumeRequested = trainingManager.isTrainingPaused.value
+        val context = getApplication<Application>()
+        if (resumeRequested) {
+            ArgusForegroundService.clearUserPaused(context)
+        } else {
+            ArgusForegroundService.setUserPaused(context)
+        }
         trainingManager.togglePauseTraining()
         if (resumeRequested) {
             // Recovery is asynchronous, so isTrainingPaused remains true until worker,
@@ -416,6 +422,7 @@ class ArgusViewModel(application: Application) : AndroidViewModel(application) {
     private fun onTrainingExplicitlyStarted() {
         val context = getApplication<Application>()
         ArgusForegroundService.clearUserStopped(context)
+        ArgusForegroundService.clearUserPaused(context)
         runCatching { ArgusForegroundService.startService(context) }
             .onFailure { error ->
                 ArgusDiagnosticBridge.error(TAG, "Failed to start foreground service after training was started from the UI", error)

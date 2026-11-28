@@ -179,12 +179,14 @@ internal fun shouldReleaseVulkanResidencyForMemoryPressure(
     managerClosed: Boolean,
     hasCurrentItem: Boolean,
     hasActiveDocument: Boolean,
-    hasQueuedWork: Boolean
+    hasQueuedWork: Boolean,
+    hasDurableWork: Boolean = false
 ): Boolean =
     !managerClosed &&
         !hasCurrentItem &&
         !hasActiveDocument &&
-        !hasQueuedWork
+        !hasQueuedWork &&
+        !hasDurableWork
 
 class TrainingManager internal constructor(
     context: Context,
@@ -504,11 +506,32 @@ class TrainingManager internal constructor(
     internal suspend fun releaseVulkanTensorResidencyForMemoryPressureIfIdle(): Boolean {
         workerExecutionMutex.lock()
         try {
+            if (closed || _currentTrainingItem.value != null || _activeDocument.value != null) {
+                return false
+            }
+
+            // The in-memory queue is only a bounded prefetch. A refill boundary can leave
+            // Room work pending while _nextQueue is temporarily empty, so query durable
+            // state under the same worker lock before releasing GPU residency.
+            val activeRepository = repo ?: return false
+            val hasDurableWork = try {
+                activeRepository.hasUnfinishedTrainingWork()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                logWarning(
+                    "Skipped Vulkan residency release because durable training work could not be verified.",
+                    error
+                )
+                return false
+            }
+
             val canRelease = shouldReleaseVulkanResidencyForMemoryPressure(
                 managerClosed = closed,
                 hasCurrentItem = _currentTrainingItem.value != null,
                 hasActiveDocument = _activeDocument.value != null,
-                hasQueuedWork = _nextQueue.value.isNotEmpty()
+                hasQueuedWork = _nextQueue.value.isNotEmpty(),
+                hasDurableWork = hasDurableWork
             )
             if (!canRelease) return false
             return neuralEngine.releaseVulkanTensorResidencyForMemoryPressure()
@@ -652,6 +675,15 @@ class TrainingManager internal constructor(
             message = "Training paused."
         )
         wakeupSignal.trySend(Unit)
+    }
+
+    /**
+     * Foreground-service handshake. The manager owns the worker scope; the service only
+     * verifies that an unpaused worker exists and never overrides an intentional pause.
+     */
+    internal suspend fun ensureBackgroundTrainingWorker() {
+        if (closed || _isTrainingPaused.value) return
+        ensureTrainingWorkerStarted()
     }
 
     private suspend fun ensureTrainingWorkerStarted() {
