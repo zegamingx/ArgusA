@@ -46,6 +46,8 @@ class ArgusAppRobolectricTest {
 
     @org.junit.Before
     fun setUp() = kotlinx.coroutines.runBlocking<Unit> {
+        ArgusForegroundService.clearUserStopped(context)
+        ArgusForegroundService.clearUserPaused(context)
         com.argus.agi.data.repository.ArgusRepository(context).clearPendingQueue()
     }
 
