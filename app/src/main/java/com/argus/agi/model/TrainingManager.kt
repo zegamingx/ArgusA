@@ -197,7 +197,8 @@ class TrainingManager internal constructor(
     private val repository: com.argus.agi.data.repository.ArgusRepository? = null,
     private val onCommitBoundary: (TrainingCommitBoundary) -> Unit = {},
     private val initiallyPaused: Boolean = false,
-    private val onWorkerStartup: suspend () -> Unit = {}
+    private val onWorkerStartup: suspend () -> Unit = {},
+    private val userPauseRequestedAtStartup: () -> Boolean = { initiallyPaused }
 ) : Closeable {
 
     private val appContext = context.applicationContext
@@ -3326,6 +3327,10 @@ class TrainingManager internal constructor(
         try {
             try {
                 onWorkerStartup()
+                // The constructor snapshot can become stale while the application is
+                // initializing. Reconcile the latest persisted user intent before any
+                // queue item can be claimed by this worker.
+                _isTrainingPaused.value = userPauseRequestedAtStartup()
                 // Finish in-memory queue writes before examining persisted state.
                 awaitQueuePersistenceIdle()
                 val repository = requireNotNull(repo) {

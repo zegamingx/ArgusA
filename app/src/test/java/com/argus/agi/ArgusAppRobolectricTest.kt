@@ -25,6 +25,9 @@ import com.argus.agi.service.TrainingWakeLock
 import java.io.StringReader
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -157,6 +160,69 @@ class ArgusAppRobolectricTest {
         assertTrue(ArgusForegroundService.isTrainingPausedByUser(context))
 
         ArgusForegroundService.clearUserStopped(context)
+        assertFalse(ArgusForegroundService.isTrainingPausedByUser(context))
+    }
+
+    @Test
+    fun workerStartupRechecksLatestPauseLatchBeforeTrainingStarts() = runTest {
+        val repository = com.argus.agi.data.repository.ArgusRepository(context)
+        val engine = ArgusNeuralEngine.createBlocking(context)
+        val deviceGuard = DeviceGuard(context)
+        val startupReached = CompletableDeferred<Unit>()
+        val allowStartupToContinue = CompletableDeferred<Unit>()
+
+        ArgusForegroundService.clearUserTrainingPauseState(context)
+        val manager = TrainingManager(
+            context = context,
+            neuralEngine = engine,
+            deviceGuard = deviceGuard,
+            worldModel = WorldModel(context, repository),
+            trainingDispatcher = StandardTestDispatcher(testScheduler),
+            repository = repository,
+            initiallyPaused = ArgusForegroundService.isTrainingPausedByUser(context),
+            onWorkerStartup = {
+                startupReached.complete(Unit)
+                allowStartupToContinue.await()
+            },
+            userPauseRequestedAtStartup = {
+                ArgusForegroundService.isTrainingPausedByUser(context)
+            }
+        )
+
+        try {
+            runCurrent()
+            assertTrue("The worker must wait at the application startup gate.", startupReached.isCompleted)
+
+            // Simulate Stop arriving after the constructor read false but before the
+            // worker is permitted to recover or claim any queued item.
+            ArgusForegroundService.setUserPaused(context)
+            allowStartupToContinue.complete(Unit)
+            runCurrent()
+
+            assertTrue(
+                "The latest persisted pause latch must override the stale constructor snapshot.",
+                manager.isTrainingPaused.value
+            )
+        } finally {
+            if (!allowStartupToContinue.isCompleted) {
+                allowStartupToContinue.complete(Unit)
+            }
+            manager.close()
+            runCurrent()
+            ArgusForegroundService.clearUserTrainingPauseState(context)
+        }
+    }
+
+    @Test
+    fun explicitTrainingStartClearsBothPersistedPauseLatchesAtomically() {
+        ArgusForegroundService.setUserStopped(context)
+        ArgusForegroundService.setUserPaused(context)
+        assertTrue(ArgusForegroundService.isTrainingPausedByUser(context))
+
+        ArgusForegroundService.clearUserTrainingPauseState(context)
+
+        assertFalse(ArgusForegroundService.isUserStopped(context))
+        assertFalse(ArgusForegroundService.isUserPaused(context))
         assertFalse(ArgusForegroundService.isTrainingPausedByUser(context))
     }
 

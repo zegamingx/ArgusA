@@ -245,6 +245,14 @@ class ArgusForegroundService : Service() {
                 .apply()
         }
 
+        internal fun clearUserTrainingPauseState(context: Context) {
+            context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean(KEY_USER_STOPPED, false)
+                .putBoolean(KEY_USER_PAUSED, false)
+                .apply()
+        }
+
         internal fun isTrainingPausedByUser(context: Context): Boolean =
             isUserStopped(context) || isUserPaused(context)
 
@@ -285,7 +293,6 @@ class ArgusForegroundService : Service() {
         private fun pauseTrainingIfRunning(context: Context) {
             setUserPaused(context)
             val app = context.applicationContext as? ArgusApp ?: return
-            if (app.coreInitializationState.value !is ArgusCoreInitializationState.Ready) return
             if (!ArgusApp.isTrainingManagerInitialized()) return
             runCatching {
                 val trainingManager = ArgusApp.trainingManager

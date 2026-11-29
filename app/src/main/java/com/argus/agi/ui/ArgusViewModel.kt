@@ -402,7 +402,7 @@ class ArgusViewModel(application: Application) : AndroidViewModel(application) {
         val resumeRequested = trainingManager.isTrainingPaused.value
         val context = getApplication<Application>()
         if (resumeRequested) {
-            ArgusForegroundService.clearUserPaused(context)
+            ArgusForegroundService.clearUserTrainingPauseState(context)
         } else {
             ArgusForegroundService.setUserPaused(context)
         }
@@ -421,15 +421,20 @@ class ArgusViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun onTrainingExplicitlyStarted() {
         val context = getApplication<Application>()
-        ArgusForegroundService.clearUserStopped(context)
-        ArgusForegroundService.clearUserPaused(context)
+        ArgusForegroundService.clearUserTrainingPauseState(context)
         runCatching { ArgusForegroundService.startService(context) }
             .onFailure { error ->
                 ArgusDiagnosticBridge.error(TAG, "Failed to start foreground service after training was started from the UI", error)
             }
     }
     fun runConversationalValidation() = trainingManager.runConversationalValidation()
-    fun retryConversationalValidation() = trainingManager.retryConversationalValidation()
+
+    fun retryConversationalValidation() {
+        // This is an explicit user request to resume after a failed validation run.
+        // Clear both durable latches and restart the foreground service before recovery.
+        onTrainingExplicitlyStarted()
+        trainingManager.retryConversationalValidation()
+    }
 
     fun onNotificationPermissionResult(granted: Boolean) {
         _isNotificationPermissionGranted.value = granted
