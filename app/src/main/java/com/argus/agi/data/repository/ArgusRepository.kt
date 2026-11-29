@@ -130,6 +130,11 @@ class ArgusRepository(
         trainingQueueDao.countPendingQueueItems()
     }
 
+    /** True while Room still contains work that has not reached a terminal state. */
+    suspend fun hasUnfinishedTrainingWork(): Boolean = withContext(Dispatchers.IO) {
+        trainingQueueDao.hasUnfinishedTrainingWork()
+    }
+
     suspend fun getScreenTrainingItemsSnapshot(): List<TrainingData> =
         withContext(Dispatchers.IO) {
             trainingQueueDao.getItemsBySourcePattern(SCREEN_SOURCE_PATTERN).map { it.toDomain() }

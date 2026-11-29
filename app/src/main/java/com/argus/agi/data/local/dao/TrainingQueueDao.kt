@@ -20,6 +20,17 @@ interface TrainingQueueDao {
     suspend fun countPendingQueueItems(): Int
 
     @Query(
+        """
+        SELECT EXISTS(
+            SELECT 1
+            FROM training_items
+            WHERE status IN ('PERSISTING', 'QUEUED', 'TRAINING', 'OPTIMIZER_COMMITTED')
+        )
+        """
+    )
+    suspend fun hasUnfinishedTrainingWork(): Boolean
+
+    @Query(
         "UPDATE training_items SET status = 'QUEUED' " +
             "WHERE documentId = :documentId AND status = 'PERSISTING'"
     )
