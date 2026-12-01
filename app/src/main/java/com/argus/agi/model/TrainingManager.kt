@@ -728,7 +728,7 @@ class TrainingManager internal constructor(
         }
     }
 
-    private suspend fun awaitTrainingWorkerReady() {
+    internal suspend fun awaitTrainingWorkerReady() {
         check(!closed) { "Training manager is already closed." }
         ensureTrainingWorkerStarted()
         check(!closed) { "Training manager is already closed." }
