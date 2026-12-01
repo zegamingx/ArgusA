@@ -3737,10 +3737,12 @@ class TrainingManager internal constructor(
                                     TrainingPipelineStage.WAITING
                                 },
                                 documentTitle = null,
-                                detail = if (completionFailed) {
-                                    completionState.message
-                                } else {
-                                    "Candidate evaluation and checkpoint finalization are complete. The local queue is standing by."
+                                detail = when {
+                                    completionFailed -> completionState.message
+                                    runHadFailures ->
+                                        "Training-run rollback and corpus recovery are complete. The local queue is standing by."
+                                    else ->
+                                        "Candidate evaluation and checkpoint finalization are complete. The local queue is standing by."
                                 }
                             )
                             validationRunActive = false
