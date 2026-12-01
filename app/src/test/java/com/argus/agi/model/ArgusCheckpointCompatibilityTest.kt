@@ -236,7 +236,7 @@ class ArgusCheckpointCompatibilityTest {
     }
 
     @Test
-    fun arg6LoaderRejectsPreRopeArchitectureIdUnderCleanBreak() {
+    fun arg6LoaderRejectsRetiredPostLayerNormArchitectureIdUnderCleanBreak() {
         val checkpoint = File(context.filesDir, CHECKPOINT_FILE_NAME)
         val previousCheckpoint = checkpoint.takeIf(File::isFile)?.readBytes()
 
@@ -249,10 +249,12 @@ class ArgusCheckpointCompatibilityTest {
             assertTrue(original.saveCheckpoint())
 
             // Rebind the otherwise valid, checksum-consistent payload to the
-            // retired sinusoidal architecture ID. Under the Section 8.0 clean
-            // break the loader must refuse it at the architecture-ID gate
-            // instead of interpreting its tensors with the rotary layout.
-            rewritePersistedArchitectureId(checkpoint, "argus.transformer.swiglu.v1")
+            // retired post-LayerNorm rotary architecture ID. The loader must
+            // reject it rather than interpret those tensors as Pre-RMSNorm state.
+            rewritePersistedArchitectureId(
+                checkpoint,
+                "argus.transformer.swiglu.rope.v2"
+            )
 
             val restored = ArgusNeuralEngine.createBlocking(context, config)
             val rejectedBytes = checkpoint.readBytes()
