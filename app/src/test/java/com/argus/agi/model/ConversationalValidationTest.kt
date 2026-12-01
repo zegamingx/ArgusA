@@ -9,6 +9,40 @@ import org.junit.Test
 class ConversationalValidationTest {
 
     @Test
+    fun evaluatorReportsProgressBeforeAndAfterEveryGeneration() = runBlocking {
+        val progress = mutableListOf<ConversationValidationProgress>()
+        val suite = listOf(
+            ConversationValidationCase(
+                id = "progress-fixture",
+                turns = listOf(
+                    ConversationValidationTurn(userPrompt = "First validation prompt."),
+                    ConversationValidationTurn(userPrompt = "Second validation prompt.")
+                )
+            )
+        )
+
+        ConversationalValidationEvaluator.evaluate(
+            cases = suite,
+            onProgress = progress::add
+        ) { "A local validation response." }
+
+        assertEquals(4, progress.size)
+        assertEquals(0, progress[0].completedTurns)
+        assertEquals(2, progress[0].totalTurns)
+        assertTrue(progress[0].isGenerating)
+        assertEquals("progress-fixture", progress[0].currentCaseId)
+        assertEquals(1, progress[0].currentTurnIndex)
+
+        assertEquals(1, progress[1].completedTurns)
+        assertFalse(progress[1].isGenerating)
+        assertTrue(progress[2].isGenerating)
+        assertEquals(1, progress[2].completedTurns)
+        assertEquals(2, progress[2].currentTurnIndex)
+        assertEquals(2, progress[3].completedTurns)
+        assertFalse(progress[3].isGenerating)
+    }
+
+    @Test
     fun multiTurnEvaluationRetainsGeneratedHistoryAndScoresAgainstFixedFacts() = runBlocking {
         val prompts = mutableListOf<String>()
         val answers = ArrayDeque(
