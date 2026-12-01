@@ -26,9 +26,10 @@ class ArgusArchitectureConfigTest {
         assertEquals(1_024L, estimate.attentionParameters)
         assertEquals(1_536L, estimate.feedForwardParameters)
         assertEquals(128L, estimate.adapterParameters)
+        assertEquals(48L, estimate.normalizationParameters)
         assertEquals(256L, estimate.fixedPositionBufferElements)
-        assertEquals(10_880L, estimate.totalTrainableParameters)
-        assertEquals(11_136L, estimate.totalResidentModelElements)
+        assertEquals(10_928L, estimate.totalTrainableParameters)
+        assertEquals(11_184L, estimate.totalResidentModelElements)
     }
 
     @Test
