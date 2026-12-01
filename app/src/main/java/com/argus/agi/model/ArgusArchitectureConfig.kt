@@ -97,7 +97,8 @@ fun EngineConfig.toArgusArchitectureConfig(
     vocabularySize = vocabularySize,
     contextLength = maxSeqLen,
     adapterRank = loraRank,
-    positionEncodingKind = positionEncoding
+    positionEncodingKind = positionEncoding,
+    normalizationKind = normalizationKind
 )
 
 /**
