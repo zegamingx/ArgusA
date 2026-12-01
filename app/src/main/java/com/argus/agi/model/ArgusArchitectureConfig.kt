@@ -115,6 +115,7 @@ data class ArgusParameterBreakdown(
     val attentionParameters: Long,
     val feedForwardParameters: Long,
     val adapterParameters: Long,
+    val normalizationParameters: Long,
     val fixedPositionBufferElements: Long
 ) {
     val totalTrainableParameters: Long
@@ -123,7 +124,8 @@ data class ArgusParameterBreakdown(
             outputProjectionParameters,
             attentionParameters,
             feedForwardParameters,
-            adapterParameters
+            adapterParameters,
+            normalizationParameters
         )
 
     val totalResidentModelElements: Long
@@ -141,10 +143,11 @@ object ArgusArchitectureParameterEstimator {
      * - Q, K, V, and output attention projections per layer;
      * - gate, up, and down SwiGLU projections per layer;
      * - optional LoRA A/B matrices for Q and V per layer;
+     * - two learned Pre-RMSNorm scale vectors per layer plus a final scale vector;
      * - a fixed sinusoidal position table when selected.
      *
-     * Linear projections have no bias vectors. The current Pre-RMSNorm variant is
-     * scale-free and therefore has no learned normalization tensors.
+     * Linear projections have no bias vectors. Legacy LayerNorm accounting remains
+     * scale-free; Pre-RMSNorm explicitly accounts for its learned scale vectors.
      */
     fun estimate(config: ArgusArchitectureConfig): ArgusParameterBreakdown {
         val hidden = config.hiddenSize.toLong()
@@ -166,6 +169,14 @@ object ArgusArchitectureParameterEstimator {
         val adaptersPerLayer = multiply(4L, multiply(hidden, rank))
         val adapterParameters = multiply(layers, adaptersPerLayer)
 
+        val normalizationParameters = when (config.normalizationKind) {
+            ArgusNormalizationKind.LAYER_NORM -> 0L
+            ArgusNormalizationKind.PRE_RMS_NORM -> multiply(
+                Math.addExact(Math.multiplyExact(layers, 2L), 1L),
+                hidden
+            )
+        }
+
         val fixedPositionBufferElements = when (config.positionEncodingKind) {
             ArgusPositionEncodingKind.FIXED_SINUSOIDAL_TABLE ->
                 multiply(config.contextLength.toLong(), hidden)
@@ -178,6 +189,7 @@ object ArgusArchitectureParameterEstimator {
             attentionParameters = attentionParameters,
             feedForwardParameters = feedForwardParameters,
             adapterParameters = adapterParameters,
+            normalizationParameters = normalizationParameters,
             fixedPositionBufferElements = fixedPositionBufferElements
         )
     }
