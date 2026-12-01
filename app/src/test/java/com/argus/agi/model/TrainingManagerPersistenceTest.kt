@@ -179,7 +179,9 @@ class TrainingManagerPersistenceTest {
 
     @Test
     fun optimizerCommittedRoomItemIsReturnedForFinalizationWithoutRetraining() = runBlocking {
-        withTrainingManager { _, repository, manager ->
+        // This test drives popNext() directly. Keep the background worker paused
+        // from construction so its asynchronous startup cannot race the manual claim.
+        withTrainingManager(initiallyPaused = true) { _, repository, manager ->
             manager.pauseTraining()
             manager.enqueueData(
                 source = "persistence-test",
@@ -626,6 +628,7 @@ class TrainingManagerPersistenceTest {
     private suspend fun withTrainingManager(
         onCommitBoundary: (TrainingCommitBoundary) -> Unit = {},
         onWorkerStartup: suspend () -> Unit = {},
+        initiallyPaused: Boolean = false,
         test: suspend (
             ArgusDatabase,
             ArgusRepository,
@@ -709,6 +712,7 @@ class TrainingManagerPersistenceTest {
                 trainingDispatcher = trainingDispatcher,
                 repository = repository,
                 onCommitBoundary = onCommitBoundary,
+                initiallyPaused = initiallyPaused,
                 onWorkerStartup = onWorkerStartup
             )
             manager = activeManager
