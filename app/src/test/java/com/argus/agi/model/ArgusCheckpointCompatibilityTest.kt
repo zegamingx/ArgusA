@@ -83,7 +83,7 @@ class ArgusCheckpointCompatibilityTest {
                 architectureIdLength,
                 Charsets.UTF_8
             )
-            assertEquals("argus.transformer.swiglu.rope.v2", persistedArchitectureId)
+            assertEquals("argus.transformer.swiglu.rope.prerms.v3", persistedArchitectureId)
             val fingerprintOffset = 96 + architectureIdLength
             val persistedFingerprint = checkpointBytes.copyOfRange(
                 fingerprintOffset,
@@ -314,6 +314,9 @@ class ArgusCheckpointCompatibilityTest {
             )
             val original = ArgusNeuralEngine.createBlocking(context, config)
             original.blocks[1].wDown[0] = 3.14159f
+            original.blocks[1].attentionNormScale[0] = 0.75f
+            original.blocks[1].feedForwardNormScale[1] = 1.25f
+            original.finalNormScale[2] = 1.5f
             assertTrue(original.saveCheckpoint())
 
             val restoredConfig = ArgusNeuralEngine.resolveConfig(
@@ -327,6 +330,9 @@ class ArgusCheckpointCompatibilityTest {
             assertTrue(restored.isCheckpointStateVerified)
             assertEquals(2, restored.layerCount)
             assertEquals(3.140625f, restored.blocks[1].wDown[0], 1e-6f)
+            assertEquals(0.75f, restored.blocks[1].attentionNormScale[0], 0f)
+            assertEquals(1.25f, restored.blocks[1].feedForwardNormScale[1], 0f)
+            assertEquals(1.5f, restored.finalNormScale[2], 0f)
         } finally {
             restoreCheckpoint(checkpoint, previousCheckpoint)
         }
