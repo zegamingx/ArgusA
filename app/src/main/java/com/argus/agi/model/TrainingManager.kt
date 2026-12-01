@@ -147,6 +147,9 @@ enum class TrainingPipelineStage(val displayName: String) {
     PREPARING_CHECKPOINT("Securing the model checkpoint"),
     TRAINING_MODEL("Training the neural model"),
     COMMITTING_BATCH("Committing the training update"),
+    EVALUATING_CANDIDATE("Evaluating the trained model"),
+    PROMOTING_CHECKPOINT("Promoting the verified checkpoint"),
+    ROLLING_BACK("Restoring the accepted checkpoint"),
     WAITING_FOR_DEVICE("Waiting for safe device conditions"),
     PAUSED("Training paused"),
     FAILED("Training preparation failed")
@@ -1991,9 +1994,14 @@ class TrainingManager internal constructor(
     suspend fun assessConversationalCandidate(
         baseline: ConversationalValidationReport,
         cases: List<ConversationValidationCase> = ConversationValidationSuite.cases,
-        thresholds: ConversationalValidationThresholds = ConversationalValidationThresholds()
+        thresholds: ConversationalValidationThresholds = ConversationalValidationThresholds(),
+        onProgress: (ConversationValidationProgress) -> Unit = {}
     ): Pair<ConversationalValidationReport, ConversationPromotionDecision> {
-        val candidate = evaluateConversationalValidation(cases, thresholds)
+        val candidate = evaluateConversationalValidation(
+            cases = cases,
+            thresholds = thresholds,
+            onProgress = onProgress
+        )
         return candidate to ConversationalValidationGate.assessPromotion(
             baseline = baseline,
             candidate = candidate
@@ -2234,9 +2242,40 @@ class TrainingManager internal constructor(
 
             val baseline = conversationalValidationPersistence.loadState().baselineReport
                 ?: throw IllegalStateException("The accepted conversational baseline is missing.")
-            val (candidate, decision) = assessConversationalCandidate(baseline)
+            val validationTurns = ConversationValidationSuite.cases.sumOf { case -> case.turns.size }
+            val (candidate, decision) = assessConversationalCandidate(
+                baseline = baseline,
+                onProgress = { progress ->
+                    val fraction = if (progress.totalTurns > 0) {
+                        progress.completedTurns.toFloat() / progress.totalTurns.toFloat()
+                    } else {
+                        0f
+                    }
+                    val detail = if (progress.isGenerating) {
+                        "Generating the trained candidate response for ${progress.currentCaseId}, turn ${progress.currentTurnIndex + 1}; ${progress.completedTurns}/${progress.totalTurns} turns completed."
+                    } else {
+                        "Candidate response ${progress.completedTurns}/${progress.totalTurns} completed (${progress.currentCaseId})."
+                    }
+                    publishTrainingPipelineProgress(
+                        stage = TrainingPipelineStage.EVALUATING_CANDIDATE,
+                        documentTitle = null,
+                        fraction = fraction,
+                        completedItems = progress.completedTurns.toLong(),
+                        totalItems = progress.totalTurns.toLong(),
+                        detail = detail
+                    )
+                }
+            )
 
             if (decision.accepted) {
+                publishTrainingPipelineProgress(
+                    stage = TrainingPipelineStage.PROMOTING_CHECKPOINT,
+                    documentTitle = null,
+                    fraction = null,
+                    completedItems = validationTurns.toLong(),
+                    totalItems = validationTurns.toLong(),
+                    detail = "The candidate passed promotion gates. Persisting its checkpoint as the new accepted model."
+                )
                 check(
                     conversationalValidationPersistence.promoteCheckpoint(
                         activeCheckpoint = File(validationFilesDirectory, "argus_model_weights.bin"),
@@ -2246,6 +2285,14 @@ class TrainingManager internal constructor(
                 ) { "The improved checkpoint could not be committed as the new best-known model." }
                 _conversationalValidationState.value = conversationalValidationPersistence.loadState()
             } else {
+                publishTrainingPipelineProgress(
+                    stage = TrainingPipelineStage.ROLLING_BACK,
+                    documentTitle = null,
+                    fraction = null,
+                    completedItems = validationTurns.toLong(),
+                    totalItems = validationTurns.toLong(),
+                    detail = "The candidate did not pass promotion gates. Restoring the previously accepted checkpoint."
+                )
                 check(restoreAcceptedConversationCheckpoint()) {
                     "The candidate failed validation and the previous accepted checkpoint could not be restored."
                 }
@@ -2274,6 +2321,15 @@ class TrainingManager internal constructor(
             } else {
                 "Conversational evaluation failed and the previous accepted checkpoint could not be restored: ${error.message}"
             }
+            publishTrainingPipelineProgress(
+                stage = if (restored) {
+                    TrainingPipelineStage.ROLLING_BACK
+                } else {
+                    TrainingPipelineStage.FAILED
+                },
+                documentTitle = null,
+                detail = message
+            )
             conversationalValidationPersistence.recordStatus(status, message, clearDecision = true)
             _conversationalValidationState.value = conversationalValidationPersistence.loadState().copy(
                 status = status,
@@ -3579,15 +3635,17 @@ class TrainingManager internal constructor(
                 }
 
                 combine(deviceGuard.safetyState, workerShutdown) { safety, shutdownRequested ->
+                    if (!safety.isSafeToTrain && !shutdownRequested) {
+                        publishTrainingPipelineProgress(
+                            stage = TrainingPipelineStage.WAITING_FOR_DEVICE,
+                            documentTitle = _currentTrainingItem.value?.documentTitle
+                                ?: _nextQueue.value.firstOrNull()?.documentTitle
+                                ?: _nextQueue.value.firstOrNull()?.title,
+                            detail = safety.statusMessage
+                        )
+                    }
                     safety.isSafeToTrain || shutdownRequested
                 }.first { canContinue -> canContinue }
-                if (!deviceGuard.safetyState.value.isSafeToTrain && !closed) {
-                    publishTrainingPipelineProgress(
-                        stage = TrainingPipelineStage.WAITING_FOR_DEVICE,
-                        documentTitle = _currentTrainingItem.value?.documentTitle,
-                        detail = deviceGuard.safetyState.value.statusMessage
-                    )
-                }
                 if (closed) break
 
                 // AGENTS.md §5.2: if a dispatch failure latched the verified
@@ -3648,16 +3706,40 @@ class TrainingManager internal constructor(
                 if (firstItem == null) {
                     _currentTrainingItem.value = null
                     if (_nextQueue.value.isEmpty()) {
-                        publishTrainingPipelineProgress(
-                            stage = TrainingPipelineStage.WAITING,
-                            documentTitle = null,
-                            detail = "The local queue is empty. The background worker is standing by."
-                        )
                         _activeDocument.value = null
                         if (validationRunActive) {
-                            completeConversationalTrainingRun(validationRunHadFailures)
+                            val validationTurns = ConversationValidationSuite.cases.sumOf { case -> case.turns.size }
+                            val runHadFailures = validationRunHadFailures
+                            publishTrainingPipelineProgress(
+                                stage = if (runHadFailures) {
+                                    TrainingPipelineStage.ROLLING_BACK
+                                } else {
+                                    TrainingPipelineStage.EVALUATING_CANDIDATE
+                                },
+                                documentTitle = null,
+                                fraction = 0f,
+                                completedItems = 0L,
+                                totalItems = validationTurns.toLong(),
+                                detail = if (runHadFailures) {
+                                    "A training item failed. Restoring the previously accepted checkpoint and recovering successful corpus items."
+                                } else {
+                                    "The queue is complete. Saving the trained candidate and evaluating it against $validationTurns conversational validation turns."
+                                }
+                            )
+                            completeConversationalTrainingRun(runHadFailures)
+                            publishTrainingPipelineProgress(
+                                stage = TrainingPipelineStage.WAITING,
+                                documentTitle = null,
+                                detail = "Candidate evaluation and checkpoint finalization are complete. The local queue is standing by."
+                            )
                             validationRunActive = false
                             validationRunHadFailures = false
+                        } else {
+                            publishTrainingPipelineProgress(
+                                stage = TrainingPipelineStage.WAITING,
+                                documentTitle = null,
+                                detail = "The local queue is empty. The background worker is standing by."
+                            )
                         }
                     }
                     withTimeoutOrNull(IDLE_POLL_MS) {
