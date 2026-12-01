@@ -58,10 +58,10 @@ internal object ArgusRmsNorm {
     }
 
     /**
-     * Applies the exact vector-Jacobian product for scale-free RMSNorm.
+     * Applies the exact input vector-Jacobian product for RMSNorm.
      *
-     * y = x * (mean(x²) + epsilon)^(-1/2)
-     * dx = dy * inverseRms - x * inverseRms³ * mean(dy * x)
+     * For learned scale gamma, the input derivative is computed with dy * gamma:
+     * dx = dy * gamma * inverseRms - x * inverseRms³ * mean(dy * gamma * x).
      */
     fun backward(
         input: FloatArray,
