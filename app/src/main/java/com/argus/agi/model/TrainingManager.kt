@@ -136,6 +136,31 @@ data class StreamedImportProgress(
     val detail: String? = null
 )
 
+enum class TrainingPipelineStage(val displayName: String) {
+    WAITING("Waiting for local training"),
+    RECOVERING_QUEUE("Recovering local training state"),
+    PREPARING_BASELINE("Preparing conversational baseline"),
+    HYDRATING_BATCH("Loading the training batch"),
+    PREPARING_TOKENIZER_CORPUS("Preparing tokenizer corpus"),
+    TRAINING_TOKENIZER("Learning BPE merges"),
+    TOKENIZER_FALLBACK("Using the existing tokenizer vocabulary"),
+    PREPARING_CHECKPOINT("Securing the model checkpoint"),
+    TRAINING_MODEL("Training the neural model"),
+    COMMITTING_BATCH("Committing the training update"),
+    WAITING_FOR_DEVICE("Waiting for safe device conditions"),
+    PAUSED("Training paused"),
+    FAILED("Training preparation failed")
+}
+
+data class TrainingPipelineProgress(
+    val stage: TrainingPipelineStage = TrainingPipelineStage.WAITING,
+    val documentTitle: String? = null,
+    val fraction: Float? = null,
+    val completedItems: Long = 0L,
+    val totalItems: Long = 0L,
+    val detail: String = ""
+)
+
 data class TokenizerTrainingStatus(
     val documentTitle: String,
     val progress: TokenizerTrainingProgress,
@@ -430,6 +455,32 @@ class TrainingManager internal constructor(
     private val _tokenizerTrainingProgress = MutableStateFlow<TokenizerTrainingStatus?>(null)
     val tokenizerTrainingProgress: StateFlow<TokenizerTrainingStatus?> =
         _tokenizerTrainingProgress.asStateFlow()
+
+    private val _trainingPipelineProgress =
+        MutableStateFlow(TrainingPipelineProgress())
+    val trainingPipelineProgress: StateFlow<TrainingPipelineProgress> =
+        _trainingPipelineProgress.asStateFlow()
+
+    private fun publishTrainingPipelineProgress(
+        stage: TrainingPipelineStage,
+        documentTitle: String?,
+        detail: String,
+        fraction: Float? = null,
+        completedItems: Long = 0L,
+        totalItems: Long = 0L
+    ) {
+        val next = TrainingPipelineProgress(
+            stage = stage,
+            documentTitle = documentTitle,
+            fraction = fraction?.coerceIn(0f, 1f),
+            completedItems = completedItems.coerceAtLeast(0L),
+            totalItems = totalItems.coerceAtLeast(0L),
+            detail = detail
+        )
+        if (_trainingPipelineProgress.value != next) {
+            _trainingPipelineProgress.value = next
+        }
+    }
 
     fun dismissStreamedImportProgress() {
         _streamedImportProgress.value = null
@@ -1915,11 +1966,13 @@ class TrainingManager internal constructor(
      */
     suspend fun evaluateConversationalValidation(
         cases: List<ConversationValidationCase> = ConversationValidationSuite.cases,
-        thresholds: ConversationalValidationThresholds = ConversationalValidationThresholds()
+        thresholds: ConversationalValidationThresholds = ConversationalValidationThresholds(),
+        onProgress: (ConversationValidationProgress) -> Unit = {}
     ): ConversationalValidationReport {
         return ConversationalValidationEvaluator.evaluate(
             cases = cases,
-            thresholds = thresholds
+            thresholds = thresholds,
+            onProgress = onProgress
         ) { conversationPrompt ->
             neuralEngine.generate(
                 prompt = conversationPrompt,
@@ -2030,6 +2083,17 @@ class TrainingManager internal constructor(
     private suspend fun prepareConversationalTrainingRun() {
         conversationalValidationMutex.lock()
         try {
+            val validationTurns = ConversationValidationSuite.cases.sumOf { case -> case.turns.size }
+            val activeTitle = _nextQueue.value.firstOrNull()?.documentTitle
+                ?: _nextQueue.value.firstOrNull()?.title
+            publishTrainingPipelineProgress(
+                stage = TrainingPipelineStage.PREPARING_BASELINE,
+                documentTitle = activeTitle,
+                fraction = 0f,
+                completedItems = 0L,
+                totalItems = validationTurns.toLong(),
+                detail = "Securing the accepted checkpoint and evaluating the local model across $validationTurns validation turns."
+            )
             setConversationalValidationStatus(
                 ConversationValidationStatus.PREPARING_BASELINE,
                 "Securing the accepted checkpoint and preparing a fixed conversational baseline."
@@ -2050,7 +2114,28 @@ class TrainingManager internal constructor(
                 check(restoreAcceptedConversationCheckpoint()) {
                     "The accepted checkpoint could not be restored before baseline evaluation."
                 }
-                val baseline = evaluateConversationalValidation()
+                val baseline = evaluateConversationalValidation(
+                    onProgress = { progress ->
+                        val fraction = if (progress.totalTurns > 0) {
+                            progress.completedTurns.toFloat() / progress.totalTurns.toFloat()
+                        } else {
+                            0f
+                        }
+                        val detail = if (progress.isGenerating) {
+                            "Generating the local baseline response for ${progress.currentCaseId}, turn ${progress.currentTurnIndex + 1}; ${progress.completedTurns}/${progress.totalTurns} turns completed."
+                        } else {
+                            "Baseline response ${progress.completedTurns}/${progress.totalTurns} completed (${progress.currentCaseId})."
+                        }
+                        publishTrainingPipelineProgress(
+                            stage = TrainingPipelineStage.PREPARING_BASELINE,
+                            documentTitle = activeTitle,
+                            fraction = fraction,
+                            completedItems = progress.completedTurns.toLong(),
+                            totalItems = progress.totalTurns.toLong(),
+                            detail = detail
+                        )
+                    }
+                )
                 check(ConversationValidationContract.isCurrent(baseline)) {
                     "The conversational baseline was produced with an unexpected evaluation contract."
                 }
@@ -3323,6 +3408,11 @@ class TrainingManager internal constructor(
     private suspend fun runTrainingWorker(startupGate: CompletableDeferred<Unit>) {
         var validationRunActive = false
         var validationRunHadFailures = false
+        publishTrainingPipelineProgress(
+            stage = TrainingPipelineStage.RECOVERING_QUEUE,
+            documentTitle = null,
+            detail = "Restoring the durable queue and verifying the local training state."
+        )
         workerExecutionMutex.lock()
         try {
             try {
@@ -3442,6 +3532,11 @@ class TrainingManager internal constructor(
                 startupGate.completeExceptionally(error)
                 logError("Training startup recovery failed.", error)
                 _isTrainingPaused.value = true
+                publishTrainingPipelineProgress(
+                    stage = TrainingPipelineStage.FAILED,
+                    documentTitle = null,
+                    detail = error.message ?: "The worker could not restore the local queue and checkpoint."
+                )
                 publishTrainingRecoveryStatus(
                     phase = TrainingRecoveryPhase.BLOCKED,
                     message = "Training startup recovery failed.",
@@ -3461,6 +3556,12 @@ class TrainingManager internal constructor(
         while (currentCoroutineContext().isActive && !closed) {
                 refillPendingQueueFromDatabase()
                 if (_isTrainingPaused.value) {
+                    publishTrainingPipelineProgress(
+                        stage = TrainingPipelineStage.PAUSED,
+                        documentTitle = _currentTrainingItem.value?.documentTitle,
+                        detail = _trainingRecoveryStatus.value.detail
+                            ?: "Training is paused. Resume it after resolving the current blocker."
+                    )
                     combine(_isTrainingPaused, _nextQueue) { paused, queue ->
                         !paused || queue.any {
                             it.status == TrainingStatus.OPTIMIZER_COMMITTED
@@ -3472,6 +3573,13 @@ class TrainingManager internal constructor(
                 combine(deviceGuard.safetyState, workerShutdown) { safety, shutdownRequested ->
                     safety.isSafeToTrain || shutdownRequested
                 }.first { canContinue -> canContinue }
+                if (!deviceGuard.safetyState.value.isSafeToTrain && !closed) {
+                    publishTrainingPipelineProgress(
+                        stage = TrainingPipelineStage.WAITING_FOR_DEVICE,
+                        documentTitle = _currentTrainingItem.value?.documentTitle,
+                        detail = deviceGuard.safetyState.value.statusMessage
+                    )
+                }
                 if (closed) break
 
                 // AGENTS.md §5.2: if a dispatch failure latched the verified
@@ -3527,6 +3635,11 @@ class TrainingManager internal constructor(
                 if (firstItem == null) {
                     _currentTrainingItem.value = null
                     if (_nextQueue.value.isEmpty()) {
+                        publishTrainingPipelineProgress(
+                            stage = TrainingPipelineStage.WAITING,
+                            documentTitle = null,
+                            detail = "The local queue is empty. The background worker is standing by."
+                        )
                         _activeDocument.value = null
                         if (validationRunActive) {
                             completeConversationalTrainingRun(validationRunHadFailures)
@@ -3596,10 +3709,20 @@ class TrainingManager internal constructor(
                         )
 
                         if (runtimeConfiguration.deferReason == RuntimeDeferReason.THERMAL_LIMIT) {
+                            publishTrainingPipelineProgress(
+                                stage = TrainingPipelineStage.WAITING_FOR_DEVICE,
+                                documentTitle = firstItem.documentTitle ?: firstItem.title,
+                                detail = "Training is deferred until the device returns to a safe thermal range."
+                            )
                             prependPersistingQueueItems(listOf(firstItem))
                             continue
                         }
                         if (!runtimeConfiguration.canTrain) {
+                            publishTrainingPipelineProgress(
+                                stage = TrainingPipelineStage.WAITING_FOR_DEVICE,
+                                documentTitle = firstItem.documentTitle ?: firstItem.title,
+                                detail = "Waiting for sufficient app and system memory headroom before allocating the training workspace."
+                            )
                             // Even the minimum legal context exceeds current live
                             // workspace headroom. Return the claim to durable QUEUED
                             // state without touching model/checkpoint/optimizer state.
@@ -3685,8 +3808,18 @@ class TrainingManager internal constructor(
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (outOfMemory: OutOfMemoryError) {
+                            publishTrainingPipelineProgress(
+                                stage = TrainingPipelineStage.FAILED,
+                                documentTitle = activeItems.firstOrNull()?.documentTitle,
+                                detail = "Training batch ran out of memory. The worker is preserving the pre-batch checkpoint."
+                            )
                             handleTrainingOutOfMemory(activeItems, outOfMemory)
                         } catch (error: Throwable) {
+                            publishTrainingPipelineProgress(
+                                stage = TrainingPipelineStage.FAILED,
+                                documentTitle = activeItems.firstOrNull()?.documentTitle,
+                                detail = error.message ?: "The training batch failed before its transaction was finalized."
+                            )
                             logError(
                                 "Training batch failed (${activeItems.size} samples).",
                                 error
@@ -4367,6 +4500,41 @@ class TrainingManager internal constructor(
                 vocabularySize = neuralEngine.tokenizer.vocabSize
             )
         )
+        publishTrainingPipelineProgress(
+            stage = TrainingPipelineStage.PREPARING_TOKENIZER_CORPUS,
+            documentTitle = documentTitle,
+            detail = "Selecting representative corpus chunks before BPE learning.",
+            fraction = 0f
+        )
+
+        fun publishSamplingProgress(processedSamples: Int, totalSamples: Int) {
+            val fraction = if (totalSamples > 0) {
+                0.35f * processedSamples.toFloat() / totalSamples.toFloat()
+            } else {
+                0f
+            }
+            val progress = TokenizerTrainingProgress(
+                stage = TokenizerTrainingStage.PREPARING_CORPUS,
+                fraction = fraction,
+                processedItems = processedSamples.toLong(),
+                totalItems = totalSamples.toLong(),
+                learnedMerges = 0,
+                targetMerges = 0,
+                vocabularySize = neuralEngine.tokenizer.vocabSize
+            )
+            _tokenizerTrainingProgress.value = TokenizerTrainingStatus(
+                documentTitle = documentTitle,
+                progress = progress
+            )
+            publishTrainingPipelineProgress(
+                stage = TrainingPipelineStage.PREPARING_TOKENIZER_CORPUS,
+                documentTitle = documentTitle,
+                detail = "Reading tokenizer corpus samples: $processedSamples/$totalSamples requested chunks.",
+                fraction = fraction,
+                completedItems = processedSamples.toLong(),
+                totalItems = totalSamples.toLong()
+            )
+        }
 
         try {
             val corpusSample = ArrayList<String>(MAX_TOKENIZER_SAMPLE_CHUNKS)
@@ -4379,7 +4547,8 @@ class TrainingManager internal constructor(
                 val sampling = activeRepository.getTokenizerCorpusSamples(
                     documentId = documentId,
                     maxSampleChunks = MAX_TOKENIZER_SAMPLE_CHUNKS,
-                    maxCharactersPerChunk = MAX_TOKENIZER_SAMPLE_CHUNK_CHARACTERS
+                    maxCharactersPerChunk = MAX_TOKENIZER_SAMPLE_CHUNK_CHARACTERS,
+                    onProgress = ::publishSamplingProgress
                 )
                 totalCorpusChunks = sampling.totalChunkCount
                 for (sample in sampling.samples) {
@@ -4389,17 +4558,18 @@ class TrainingManager internal constructor(
                         sampledChunks++
                     }
                 }
-                _tokenizerTrainingProgress.value = TokenizerTrainingStatus(
+                val requestedSampleCount = minOf(
+                    sampling.totalChunkCount,
+                    MAX_TOKENIZER_SAMPLE_CHUNKS
+                )
+                publishSamplingProgress(requestedSampleCount, requestedSampleCount)
+                publishTrainingPipelineProgress(
+                    stage = TrainingPipelineStage.PREPARING_TOKENIZER_CORPUS,
                     documentTitle = documentTitle,
-                    progress = TokenizerTrainingProgress(
-                        stage = TokenizerTrainingStage.PREPARING_CORPUS,
-                        fraction = 0.35f,
-                        processedItems = sampling.samples.size.toLong(),
-                        totalItems = sampling.totalChunkCount.toLong(),
-                        learnedMerges = 0,
-                        targetMerges = 0,
-                        vocabularySize = neuralEngine.tokenizer.vocabSize
-                    )
+                    detail = "Loaded ${sampling.samples.size} tokenizer samples from ${sampling.totalChunkCount} document chunks.",
+                    fraction = 0.35f,
+                    completedItems = requestedSampleCount.toLong(),
+                    totalItems = requestedSampleCount.toLong()
                 )
             }
 
@@ -4411,10 +4581,24 @@ class TrainingManager internal constructor(
                 )
             }
 
+            publishTrainingPipelineProgress(
+                stage = TrainingPipelineStage.TRAINING_TOKENIZER,
+                documentTitle = documentTitle,
+                detail = "Starting Byte-Level BPE learning from ${corpusSample.size} representative corpus sample(s).",
+                fraction = 0f
+            )
             val update = neuralEngine.trainTokenizerFromCorpus(corpusSample) { progress ->
                 _tokenizerTrainingProgress.value = TokenizerTrainingStatus(
                     documentTitle = documentTitle,
                     progress = progress
+                )
+                publishTrainingPipelineProgress(
+                    stage = TrainingPipelineStage.TRAINING_TOKENIZER,
+                    documentTitle = documentTitle,
+                    detail = "${progress.stage.displayName}: ${progress.learnedMerges}/${progress.targetMerges} merge rules learned.",
+                    fraction = progress.fraction,
+                    completedItems = progress.processedItems,
+                    totalItems = progress.totalItems
                 )
             }
             _trainingMetrics.update { current ->
@@ -4434,6 +4618,11 @@ class TrainingManager internal constructor(
         } catch (cancelled: CancellationException) {
             preparedTokenizerDocuments.remove(documentId)
             publishTokenizerStage(TokenizerTrainingStage.CANCELLED)
+            publishTrainingPipelineProgress(
+                stage = TrainingPipelineStage.PAUSED,
+                documentTitle = documentTitle,
+                detail = "Tokenizer preparation was cancelled before its BPE state could be committed."
+            )
             throw cancelled
         } catch (error: OutOfMemoryError) {
             preparedTokenizerDocuments.remove(documentId)
@@ -4441,12 +4630,22 @@ class TrainingManager internal constructor(
                 TokenizerTrainingStage.FAILED,
                 error.message ?: "Insufficient memory while preparing the tokenizer."
             )
+            publishTrainingPipelineProgress(
+                stage = TrainingPipelineStage.FAILED,
+                documentTitle = documentTitle,
+                detail = error.message ?: "Insufficient memory while preparing the tokenizer."
+            )
             throw error
         } catch (error: Exception) {
             preparedTokenizerDocuments.remove(documentId)
             publishTokenizerStage(
                 TokenizerTrainingStage.FAILED,
                 error.message ?: error.javaClass.simpleName
+            )
+            publishTrainingPipelineProgress(
+                stage = TrainingPipelineStage.TOKENIZER_FALLBACK,
+                documentTitle = documentTitle,
+                detail = "Tokenizer preparation failed; continuing this batch with the existing vocabulary. ${error.message ?: error.javaClass.simpleName}"
             )
             logWarning( "Tokenizer preparation failed for document $documentId; existing vocabulary will be used.", error)
         }
@@ -4481,6 +4680,15 @@ class TrainingManager internal constructor(
             return true
         }
 
+        val batchTitle = items.firstOrNull()?.documentTitle ?: items.firstOrNull()?.title
+        publishTrainingPipelineProgress(
+            stage = TrainingPipelineStage.HYDRATING_BATCH,
+            documentTitle = batchTitle,
+            detail = "Loading ${items.size} queued training sample(s) from the local corpus.",
+            fraction = 0f,
+            completedItems = 0L,
+            totalItems = items.size.toLong()
+        )
         hydrateCorpusQueueItems(items, repository)
 
         items.mapNotNull(TrainingData::documentId)
@@ -4503,6 +4711,13 @@ class TrainingManager internal constructor(
             }
         }
 
+        publishTrainingPipelineProgress(
+            stage = TrainingPipelineStage.PREPARING_CHECKPOINT,
+            documentTitle = batchTitle,
+            detail = "Saving the verified model and tokenizer baseline before the optimizer transaction.",
+            fraction = 0f
+        )
+
         // Save the exact model/tokenizer/optimizer baseline before preparing the
         // transaction journal. Managed training disables engine auto-checkpointing,
         // so this file remains the rollback point until the journal and Room agree.
@@ -4524,6 +4739,14 @@ class TrainingManager internal constructor(
         )
         onCommitBoundary(TrainingCommitBoundary.PREPARED_JOURNAL_DURABLE)
 
+        publishTrainingPipelineProgress(
+            stage = TrainingPipelineStage.TRAINING_MODEL,
+            documentTitle = batchTitle,
+            detail = "Running the neural forward, loss, backward, and optimizer update for ${items.size} sample(s).",
+            fraction = null,
+            completedItems = 0L,
+            totalItems = items.size.toLong()
+        )
         val startNs = System.nanoTime()
         val batchResult = neuralEngine.trainBatchDetailed(
             texts = items.map(TrainingData::content),
