@@ -83,7 +83,7 @@ class ArgusCheckpointCompatibilityTest {
                 architectureIdLength,
                 Charsets.UTF_8
             )
-            assertEquals("argus.transformer.swiglu.rope.v2", persistedArchitectureId)
+            assertEquals("argus.transformer.swiglu.rope.prerms.v3", persistedArchitectureId)
             val fingerprintOffset = 96 + architectureIdLength
             val persistedFingerprint = checkpointBytes.copyOfRange(
                 fingerprintOffset,
@@ -236,7 +236,7 @@ class ArgusCheckpointCompatibilityTest {
     }
 
     @Test
-    fun arg6LoaderRejectsPreRopeArchitectureIdUnderCleanBreak() {
+    fun arg6LoaderRejectsRetiredPostLayerNormArchitectureIdUnderCleanBreak() {
         val checkpoint = File(context.filesDir, CHECKPOINT_FILE_NAME)
         val previousCheckpoint = checkpoint.takeIf(File::isFile)?.readBytes()
 
@@ -249,10 +249,12 @@ class ArgusCheckpointCompatibilityTest {
             assertTrue(original.saveCheckpoint())
 
             // Rebind the otherwise valid, checksum-consistent payload to the
-            // retired sinusoidal architecture ID. Under the Section 8.0 clean
-            // break the loader must refuse it at the architecture-ID gate
-            // instead of interpreting its tensors with the rotary layout.
-            rewritePersistedArchitectureId(checkpoint, "argus.transformer.swiglu.v1")
+            // retired post-LayerNorm rotary architecture ID. The loader must
+            // reject it rather than interpret those tensors as Pre-RMSNorm state.
+            rewritePersistedArchitectureId(
+                checkpoint,
+                "argus.transformer.swiglu.rope.v2"
+            )
 
             val restored = ArgusNeuralEngine.createBlocking(context, config)
             val rejectedBytes = checkpoint.readBytes()
@@ -314,6 +316,9 @@ class ArgusCheckpointCompatibilityTest {
             )
             val original = ArgusNeuralEngine.createBlocking(context, config)
             original.blocks[1].wDown[0] = 3.14159f
+            original.blocks[1].attentionNormScale[0] = 0.75f
+            original.blocks[1].feedForwardNormScale[1] = 1.25f
+            original.finalNormScale[2] = 1.5f
             assertTrue(original.saveCheckpoint())
 
             val restoredConfig = ArgusNeuralEngine.resolveConfig(
@@ -327,6 +332,9 @@ class ArgusCheckpointCompatibilityTest {
             assertTrue(restored.isCheckpointStateVerified)
             assertEquals(2, restored.layerCount)
             assertEquals(3.140625f, restored.blocks[1].wDown[0], 1e-6f)
+            assertEquals(0.75f, restored.blocks[1].attentionNormScale[0], 0f)
+            assertEquals(1.25f, restored.blocks[1].feedForwardNormScale[1], 0f)
+            assertEquals(1.5f, restored.finalNormScale[2], 0f)
         } finally {
             restoreCheckpoint(checkpoint, previousCheckpoint)
         }

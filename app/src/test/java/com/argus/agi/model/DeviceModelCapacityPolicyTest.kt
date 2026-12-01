@@ -116,8 +116,8 @@ class InferenceMemoryEstimatorTest {
         )
 
         val parameterBreakdown = ArgusArchitectureParameterEstimator.estimate(architecture)
-        assertEquals(29_184L, parameterBreakdown.totalTrainableParameters)
-        assertEquals(14_592L, estimate.weightBytes)
+        assertEquals(29_344L, parameterBreakdown.totalTrainableParameters)
+        assertEquals(14_672L, estimate.weightBytes)
         assertEquals(4_096L, estimate.fixedModelBufferBytes)
         assertEquals(8_192L, estimate.keyValueCacheBytes)
         assertTrue(requireNotNull(estimate.totalRequiredBytes) > estimate.weightBytes)

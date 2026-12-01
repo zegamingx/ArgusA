@@ -7,7 +7,7 @@ import org.junit.Test
 class ArgusArchitectureConfigTest {
 
     @Test
-    fun oneLayerEstimateMatchesTheLegacyEngineTensorLayout() {
+    fun oneLayerEstimateIncludesLearnedPreRmsNormScales() {
         val config = ArgusArchitectureConfig(
             layerCount = 1,
             hiddenSize = 16,
@@ -26,9 +26,10 @@ class ArgusArchitectureConfigTest {
         assertEquals(1_024L, estimate.attentionParameters)
         assertEquals(1_536L, estimate.feedForwardParameters)
         assertEquals(128L, estimate.adapterParameters)
+        assertEquals(48L, estimate.normalizationParameters)
         assertEquals(256L, estimate.fixedPositionBufferElements)
-        assertEquals(10_880L, estimate.totalTrainableParameters)
-        assertEquals(11_136L, estimate.totalResidentModelElements)
+        assertEquals(10_928L, estimate.totalTrainableParameters)
+        assertEquals(11_184L, estimate.totalResidentModelElements)
     }
 
     @Test
@@ -45,6 +46,8 @@ class ArgusArchitectureConfigTest {
         assertEquals(singleLayer.attentionParameters * 8L, eightLayers.attentionParameters)
         assertEquals(singleLayer.feedForwardParameters * 8L, eightLayers.feedForwardParameters)
         assertEquals(singleLayer.adapterParameters * 8L, eightLayers.adapterParameters)
+        assertEquals(192L, singleLayer.normalizationParameters)
+        assertEquals(1_088L, eightLayers.normalizationParameters)
     }
 
     @Test
@@ -69,7 +72,7 @@ class ArgusArchitectureConfigTest {
     }
 
     @Test
-    fun defaultArchitectureContractIsTheRotaryV2Lineage() {
+    fun defaultArchitectureContractUsesPreRmsNormV3Identity() {
         val config = ArgusArchitectureConfig(
             layerCount = 1,
             hiddenSize = 16,
@@ -80,12 +83,14 @@ class ArgusArchitectureConfigTest {
             adapterRank = 2
         )
 
-        assertEquals("argus.transformer.swiglu.rope.v2", config.architectureId)
+        assertEquals("argus.transformer.swiglu.rope.prerms.v3", config.architectureId)
         assertEquals(
-            "argus.transformer.swiglu.rope.v2",
+            "argus.transformer.swiglu.rope.prerms.v3",
             ArgusArchitectureConfig.DEFAULT_ARCHITECTURE_ID
         )
         assertEquals(ArgusPositionEncodingKind.ROTARY, config.positionEncodingKind)
+        assertEquals(ArgusNormalizationKind.PRE_RMS_NORM, config.normalizationKind)
+        assertEquals(2, config.schemaVersion)
 
         val estimate = ArgusArchitectureParameterEstimator.estimate(config)
         assertEquals(0L, estimate.fixedPositionBufferElements)

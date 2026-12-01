@@ -20,7 +20,8 @@ enum class ArgusPositionEncodingKind {
 }
 
 enum class ArgusNormalizationKind {
-    LAYER_NORM
+    LAYER_NORM,
+    PRE_RMS_NORM
 }
 
 data class ArgusArchitectureConfig(
@@ -37,7 +38,7 @@ data class ArgusArchitectureConfig(
     val feedForwardKind: ArgusFeedForwardKind = ArgusFeedForwardKind.SWIGLU,
     val positionEncodingKind: ArgusPositionEncodingKind =
         ArgusPositionEncodingKind.ROTARY,
-    val normalizationKind: ArgusNormalizationKind = ArgusNormalizationKind.LAYER_NORM,
+    val normalizationKind: ArgusNormalizationKind = ArgusNormalizationKind.PRE_RMS_NORM,
     val tokenEmbeddingsAreTied: Boolean = false
 ) {
     init {
@@ -74,16 +75,15 @@ data class ArgusArchitectureConfig(
         get() = hiddenSize / attentionHeadCount
 
     companion object {
-        const val CURRENT_SCHEMA_VERSION = 1
-        const val DEFAULT_ARCHITECTURE_ID = "argus.transformer.swiglu.rope.v2"
+        const val CURRENT_SCHEMA_VERSION = 2
+        const val DEFAULT_ARCHITECTURE_ID = "argus.transformer.swiglu.rope.prerms.v3"
         const val MINIMUM_VOCABULARY_SIZE = 9
     }
 }
 
 /**
- * Maps the current single-block engine configuration into the architecture contract.
- * The legacy engine has exactly one Transformer block until its forward, backward,
- * optimizer, cache, and checkpoint paths are migrated to a block collection.
+ * Maps the executable layered engine configuration into the immutable architecture contract.
+ * The active layer count is shared by forward, backward, optimizer, cache, and checkpoint paths.
  */
 fun EngineConfig.toArgusArchitectureConfig(
     vocabularySize: Int,
@@ -96,7 +96,8 @@ fun EngineConfig.toArgusArchitectureConfig(
     vocabularySize = vocabularySize,
     contextLength = maxSeqLen,
     adapterRank = loraRank,
-    positionEncodingKind = positionEncoding
+    positionEncodingKind = positionEncoding,
+    normalizationKind = normalizationKind
 )
 
 /**
@@ -113,6 +114,7 @@ data class ArgusParameterBreakdown(
     val attentionParameters: Long,
     val feedForwardParameters: Long,
     val adapterParameters: Long,
+    val normalizationParameters: Long,
     val fixedPositionBufferElements: Long
 ) {
     val totalTrainableParameters: Long
@@ -121,7 +123,8 @@ data class ArgusParameterBreakdown(
             outputProjectionParameters,
             attentionParameters,
             feedForwardParameters,
-            adapterParameters
+            adapterParameters,
+            normalizationParameters
         )
 
     val totalResidentModelElements: Long
@@ -139,10 +142,11 @@ object ArgusArchitectureParameterEstimator {
      * - Q, K, V, and output attention projections per layer;
      * - gate, up, and down SwiGLU projections per layer;
      * - optional LoRA A/B matrices for Q and V per layer;
+     * - two learned Pre-RMSNorm scale vectors per layer plus a final scale vector;
      * - a fixed sinusoidal position table when selected.
      *
-     * Linear projections currently have no bias vectors and normalization has no
-     * learned affine vectors, matching the implemented legacy engine.
+     * Linear projections have no bias vectors. Legacy LayerNorm accounting remains
+     * scale-free; Pre-RMSNorm explicitly accounts for its learned scale vectors.
      */
     fun estimate(config: ArgusArchitectureConfig): ArgusParameterBreakdown {
         val hidden = config.hiddenSize.toLong()
@@ -164,6 +168,14 @@ object ArgusArchitectureParameterEstimator {
         val adaptersPerLayer = multiply(4L, multiply(hidden, rank))
         val adapterParameters = multiply(layers, adaptersPerLayer)
 
+        val normalizationParameters = when (config.normalizationKind) {
+            ArgusNormalizationKind.LAYER_NORM -> 0L
+            ArgusNormalizationKind.PRE_RMS_NORM -> multiply(
+                Math.addExact(Math.multiplyExact(layers, 2L), 1L),
+                hidden
+            )
+        }
+
         val fixedPositionBufferElements = when (config.positionEncodingKind) {
             ArgusPositionEncodingKind.FIXED_SINUSOIDAL_TABLE ->
                 multiply(config.contextLength.toLong(), hidden)
@@ -176,6 +188,7 @@ object ArgusArchitectureParameterEstimator {
             attentionParameters = attentionParameters,
             feedForwardParameters = feedForwardParameters,
             adapterParameters = adapterParameters,
+            normalizationParameters = normalizationParameters,
             fixedPositionBufferElements = fixedPositionBufferElements
         )
     }
