@@ -82,9 +82,8 @@ data class ArgusArchitectureConfig(
 }
 
 /**
- * Maps the current single-block engine configuration into the architecture contract.
- * The legacy engine has exactly one Transformer block until its forward, backward,
- * optimizer, cache, and checkpoint paths are migrated to a block collection.
+ * Maps the executable layered engine configuration into the immutable architecture contract.
+ * The active layer count is shared by forward, backward, optimizer, cache, and checkpoint paths.
  */
 fun EngineConfig.toArgusArchitectureConfig(
     vocabularySize: Int,
