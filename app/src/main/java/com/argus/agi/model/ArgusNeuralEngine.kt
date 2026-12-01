@@ -1703,6 +1703,7 @@ class ArgusNeuralEngine private constructor(
     private fun gradientParameterArray(parameterName: String): Float16ParameterArray {
         if (parameterName == "wHead") return wHead
         if (parameterName == "wEmbed") return wEmbed
+        if (parameterName == "final_norm.scale") return finalNormScale
 
         val (targetLayer, simpleName) = if (parameterName.startsWith("layers.")) {
             val parts = parameterName.split(".", limit = 3)
@@ -1725,6 +1726,8 @@ class ArgusNeuralEngine private constructor(
             "wQ", "attention.query.weight" -> b.wQ
             "wK", "attention.key.weight" -> b.wK
             "wV", "attention.value.weight" -> b.wV
+            "normalization.attention.scale", "attentionNormScale" -> b.attentionNormScale
+            "normalization.feed_forward.scale", "feedForwardNormScale" -> b.feedForwardNormScale
             "loraQa", "adapter.q.a" -> b.loraQa
             "loraQb", "adapter.q.b" -> b.loraQb
             "loraVa", "adapter.v.a" -> b.loraVa
@@ -2198,7 +2201,7 @@ class ArgusNeuralEngine private constructor(
         val seqLen = seq.size
         if (seqLen < 2) return Float.NaN
 
-        val hostDirectParameters = ArrayList<Float16ParameterArray>(2 + layerCount * 6)
+        val hostDirectParameters = ArrayList<Float16ParameterArray>(2 + layerCount * 9)
         hostDirectParameters.add(wEmbed)
         hostDirectParameters.add(finalNormScale)
         for (block in blocks) {
@@ -3190,12 +3193,12 @@ class ArgusNeuralEngine private constructor(
                     sampleGradients += layerGradient.gradWQ
                     sampleGradients += layerGradient.gradWK
                     sampleGradients += layerGradient.gradWV
-                    sampleGradients += layerGradient.gradAttentionNormScale
-                    sampleGradients += layerGradient.gradFeedForwardNormScale
                     sampleGradients += layerGradient.gradLoraQa
                     sampleGradients += layerGradient.gradLoraQb
                     sampleGradients += layerGradient.gradLoraVa
                     sampleGradients += layerGradient.gradLoraVb
+                    sampleGradients += layerGradient.gradAttentionNormScale
+                    sampleGradients += layerGradient.gradFeedForwardNormScale
                 }
                 require(sampleGradients.size == gradientAccumulator.gradients.size) {
                     "Gradient accumulator tensor count does not match the active architecture."
