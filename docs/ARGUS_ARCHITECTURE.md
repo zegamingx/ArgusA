@@ -295,3 +295,30 @@ This audit describes the current `master` implementation, not a claim that every
 5. Only after those contracts and migrations are complete should the full build, lint, JVM/native validation, and relevant device checks run in the authorized validation sequence.
 
 Do not retrofit RNG persistence for a training sampler that does not exist. Do not break the existing queue/journal recovery path merely to add metadata.
+
+## 11. Executable Pre-RMSNorm Transformer upgrade
+
+The feature branch `feature/pre-rmsnorm-transformer` upgrades the trainable dense Transformer from post-residual LayerNorm to a pre-normalized RMSNorm topology. The production model remains dense, causal multi-head attention, RoPE, and SwiGLU; this change does not introduce MoE, GQA, or weight tying.
+
+The active architecture identity is:
+
+- Architecture schema: `2`
+- Architecture ID: `argus.transformer.swiglu.rope.prerms.v3`
+- Normalization: learned Pre-RMSNorm before Q/K/V attention projections and before the SwiGLU projections, plus a learned final RMSNorm scale before the LM head.
+- Parameter precision: FP16 scale parameters; FP32 gradients and AdamW first/second moments.
+
+Each Transformer block owns two (d_{model})-element scale vectors. The final normalization owns one additional scale vector. Their parameter counts are included by `ArgusArchitectureParameterEstimator`; their weights and AdamW moments are included in the Vulkan model-parameter inventory and ARG6 named-tensor checkpoint manifest.
+
+The Kotlin RMSNorm implementation is the numerical reference for normalization and its vector-Jacobian product. Dense linear projections and the resident SwiGLU operation may still use the validated Vulkan paths. The previous fused Vulkan feed-forward operation is not selected for this topology because its fused residual/normalization semantics implement the retired post-normalized layout. It must not be re-enabled until a Pre-RMSNorm-correct kernel exists and passes forward, backward, finite-difference, and device-level validation.
+
+The architecture schema and ID change intentionally prevent a post-LayerNorm checkpoint from being restored as a Pre-RMSNorm model. ARG6 remains the container format; its named tensor manifest now includes all three classes of learned normalization scale and their AdamW moments. ARG5 remains readable only where the checkpoint already matches the active architecture identity and tensor manifest.
+
+Validation must cover:
+- RMSNorm forward output and finite-value handling;
+- input and learned-scale gradients against central finite differences;
+- engine-level finite-difference gradients through attention, SwiGLU, and the final LM head;
+- exact checkpoint round-trip of per-block and final normalization scales;
+- gradient-accumulation tensor ordering and AdamW state alignment;
+- CPU fallback plus Vulkan residency/recovery on supported Android hardware.
+
+This section documents the implementation contract for the feature branch. It is not evidence that CI or device-level validation has passed, and it does not authorize merging into `main`.
