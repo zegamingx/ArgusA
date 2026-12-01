@@ -53,6 +53,7 @@ class ArgusRepository(
         const val SCREEN_SOURCE_PATTERN = "Screen%"
         const val LEGACY_SCREEN_SOURCE_PATTERN = "Screen (%"
         const val MAX_CORPUS_CHUNK_READ_CODE_POINTS = 128 * 1024
+        private const val TOKENIZER_SAMPLE_QUERY_PAGE_SIZE = 64
     }
 
     // =========================================================================
@@ -723,7 +724,8 @@ class ArgusRepository(
     suspend fun getTokenizerCorpusSamples(
         documentId: String,
         maxSampleChunks: Int,
-        maxCharactersPerChunk: Int
+        maxCharactersPerChunk: Int,
+        onProgress: (processedSamples: Int, totalSamples: Int) -> Unit = { _, _ -> }
     ): TokenizerCorpusSamplingResult = withContext(Dispatchers.IO) {
         require(maxSampleChunks in 1..512) {
             "Tokenizer sample chunk count must be between 1 and 512."
@@ -752,19 +754,29 @@ class ArgusRepository(
             }
         }.distinct()
 
-        val samples = corpusDao.getTokenizerCorpusSamples(
-            documentId = documentId,
-            chunkIndices = chunkIndices,
-            maxCharacters = maxCharactersPerChunk
-        ).map { sample ->
-            val content = sample.content
-            if (content.length <= maxCharactersPerChunk) {
-                sample
-            } else {
-                var endExclusive = maxCharactersPerChunk
-                if (content[endExclusive - 1].isHighSurrogate()) endExclusive--
-                sample.copy(content = content.substring(0, endExclusive))
+        // Keep each SQLite IN clause comfortably below the bind-parameter limit.
+        // Bounded pages also let the worker publish visible progress while sampling
+        // large corpora instead of waiting for one opaque 512-row query.
+        val samples = ArrayList<TokenizerCorpusSample>(chunkIndices.size)
+        var processedSamples = 0
+        for (page in chunkIndices.chunked(TOKENIZER_SAMPLE_QUERY_PAGE_SIZE)) {
+            val pageSamples = corpusDao.getTokenizerCorpusSamples(
+                documentId = documentId,
+                chunkIndices = page,
+                maxCharacters = maxCharactersPerChunk
+            ).map { sample ->
+                val content = sample.content
+                if (content.length <= maxCharactersPerChunk) {
+                    sample
+                } else {
+                    var endExclusive = maxCharactersPerChunk
+                    if (content[endExclusive - 1].isHighSurrogate()) endExclusive--
+                    sample.copy(content = content.substring(0, endExclusive))
+                }
             }
+            samples.addAll(pageSamples)
+            processedSamples = Math.addExact(processedSamples, page.size)
+            onProgress(processedSamples, chunkIndices.size)
         }
 
         TokenizerCorpusSamplingResult(
