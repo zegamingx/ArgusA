@@ -453,18 +453,27 @@ fun ChatScreen(viewModel: ArgusViewModel) {
                             )
                         }
                         val fraction = trainingPipelineProgress.fraction
-                        if (fraction == null) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                color = pipelineColor,
-                                strokeWidth = 2.dp
-                            )
-                        } else {
-                            Text(
+                        val isProblemStage = trainingPipelineProgress.stage in setOf(
+                            com.argus.agi.model.TrainingPipelineStage.FAILED,
+                            com.argus.agi.model.TrainingPipelineStage.PAUSED,
+                            com.argus.agi.model.TrainingPipelineStage.TOKENIZER_FALLBACK
+                        )
+                        when {
+                            fraction != null -> Text(
                                 text = "${(fraction * 100f).toInt()}%",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = pipelineColor,
                                 fontFamily = FontFamily.Monospace
+                            )
+                            isProblemStage -> Text(
+                                text = "Attention",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = pipelineColor
+                            )
+                            else -> CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                color = pipelineColor,
+                                strokeWidth = 2.dp
                             )
                         }
                     }
