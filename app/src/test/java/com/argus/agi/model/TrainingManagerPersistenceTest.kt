@@ -182,6 +182,8 @@ class TrainingManagerPersistenceTest {
         // This test drives popNext() directly. Keep the background worker paused
         // from construction so its asynchronous startup cannot race the manual claim.
         withTrainingManager(initiallyPaused = true) { _, repository, manager ->
+            // Drain the asynchronous startup snapshot before manually changing Room state.
+            manager.awaitTrainingWorkerReady()
             manager.pauseTraining()
             manager.enqueueData(
                 source = "persistence-test",
