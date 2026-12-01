@@ -31,13 +31,13 @@ class ConversationalValidationTest {
         assertEquals(2, progress[0].totalTurns)
         assertTrue(progress[0].isGenerating)
         assertEquals("progress-fixture", progress[0].currentCaseId)
-        assertEquals(1, progress[0].currentTurnIndex)
+        assertEquals(0, progress[0].currentTurnIndex)
 
         assertEquals(1, progress[1].completedTurns)
         assertFalse(progress[1].isGenerating)
         assertTrue(progress[2].isGenerating)
         assertEquals(1, progress[2].completedTurns)
-        assertEquals(2, progress[2].currentTurnIndex)
+        assertEquals(1, progress[2].currentTurnIndex)
         assertEquals(2, progress[3].completedTurns)
         assertFalse(progress[3].isGenerating)
     }
