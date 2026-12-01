@@ -99,13 +99,14 @@ can run through Vulkan Compute (using `linear_fp16.comp` with FP16 weights and F
 accumulation when GPU FP16 arithmetic passes post-model runtime self-checks, or `linear.comp` otherwise). The three Q/K/V input-gradient products used by
 embedding backpropagation are also batched through Vulkan. The fused AdamW update
 runs on Vulkan for workloads with at least 49,152 optimizer elements. Attention
-causal score generation, stable softmax, weighted V reduction, W_O plus residual,
-and the post-attention LayerNorm, plus the element-wise SwiGLU activation, now run
-in the batched training forward graph on Vulkan after independent native self-checks.
-The post-SwiGLU LayerNorm and autoregressive generation LayerNorm remain in Kotlin,
-as do the softmax-Jacobian reduction, LayerNorm backward, low-rank LoRA gradient
-accumulation, token-ID embedding scatter, and global gradient-norm reduction. This is an incremental GPU training
-path, not a fully GPU-resident training graph.
+causal score generation, stable softmax, weighted V reduction, dense projections,
+and the element-wise SwiGLU activation retain their validated Vulkan-capable paths.
+Pre-RMSNorm forward and backward currently use the Kotlin numerical reference with
+learned scales; the previous fused post-normalized feed-forward residual/LayerNorm
+operation is intentionally bypassed because its residual semantics are incompatible
+with Pre-RMSNorm. The scale vectors participate in gradient clipping, AdamW,
+Vulkan parameter residency, and ARG6 checkpoint persistence. This remains an
+incremental GPU training path, not a fully GPU-resident training graph.
 
 Vulkan is prepared asynchronously only after the local model has been constructed
 or restored; application cold-start does not create the Vulkan runtime. Devices
@@ -172,10 +173,10 @@ Supported imports include plain text, Markdown, JSON/JSONL, CSV/TSV, logs, Kotli
 
 ## Argus-native architecture contract
 
-- `ArgusArchitectureConfig` describes the model with explicit layer count, hidden size, attention heads, feed-forward size, vocabulary size, context length, adapter rank, and Argus-owned operator metadata.
-- `ArgusArchitectureParameterEstimator` calculates parameters across every declared block. Token embeddings and the output projection are counted once; attention, SwiGLU, and optional Q/V adapter matrices scale with layer count. Parameter arithmetic is overflow-checked.
-- The estimator distinguishes trainable parameters from resident model tensors. The current architecture (`argus.transformer.swiglu.rope.v2`) applies rotary position embeddings to attention queries and keys and keeps no position table, so its resident count equals its trainable count; the retired fixed sinusoidal table of the v1 architecture was resident memory but not a trainable parameter. `countTotalParameters()` reports the resident-tensor count; `countTrainableParameters()` exposes the trainable-weight count.
-- The executable engine runs a configurable stack of causal multi-head attention + SwiGLU blocks with separate token embeddings/output projection and Q/V LoRA. Forward execution, reverse backpropagation, optimizer state, KV cache, and ARG4 checkpoint tensors use the configured layer count. ARG3 remains a legacy one-block compatibility format.
+- `ArgusArchitectureConfig` describes the model with explicit layer count, hidden size, attention heads, feed-forward size, vocabulary size, context length, adapter rank, positional encoding, normalization, and Argus-owned operator metadata.
+- `ArgusArchitectureParameterEstimator` calculates parameters across every declared block. Token embeddings and the untied output projection are counted once; attention, SwiGLU, Q/V adapters, and learned Pre-RMSNorm scale vectors are included with overflow-checked parameter arithmetic.
+- The active architecture is `argus.transformer.swiglu.rope.prerms.v3` (schema 2): dense causal multi-head attention, RoPE, SwiGLU, learned Pre-RMSNorm before attention and feed-forward projections, and a learned final RMSNorm scale before the LM head. RoPE keeps no position table, so resident model elements equal trainable parameters. `countTotalParameters()` reports resident model elements; `countTrainableParameters()` reports trainable parameters.
+- The executable engine runs a configurable stack of dense causal multi-head attention + SwiGLU blocks with separate token embeddings/output projection and Q/V LoRA. Forward execution, reverse backpropagation, learned normalization scales, optimizer state, KV cache, and named ARG6 checkpoint tensors use the configured layer count. Pre-RMSNorm scale parameters use FP16 storage with FP32 gradients and AdamW moments.
 - The tokenizer configuration is versioned and persisted with each ARG4 checkpoint. Its default is `BYTE_LEVEL_BPE_V2` (learned byte-level BPE with a `TokenizerConfig` default of 2,048 vocabulary entries—or tier-specific `1,024 / 2,048 / 4,096 / 8,192` capacities selected by `EngineConfig.forDevice`—and a 16 UTF-16-code-unit token limit), alongside `LEARNED_BPE_V1` and `GREEDY_LONGEST_MATCH_V1` compatibility modes; larger capacities and token lengths can be selected explicitly. ARG3 checkpoints retain the legacy greedy-longest-match algorithm and deterministic Unicode fallback.
 - The architecture contract is Argus-native metadata, not a third-party model format or runtime. It does not add a pretrained model, change random initialization, or alter existing ARG3 checkpoint bytes.
 - The inference memory estimator can consume the same validated architecture descriptor, deriving trainable weight count, KV-cache shape, and the fixed position buffer (zero under the current rotary architecture) instead of accepting unrelated parameter and shape values. Its result remains a planning estimate; it does not load or quantize tensors.
