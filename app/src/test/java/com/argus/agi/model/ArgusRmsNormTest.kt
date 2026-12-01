@@ -49,6 +49,40 @@ class ArgusRmsNormTest {
     }
 
     @Test
+    fun learnableScaleGradientMatchesFiniteDifferences() {
+        val input = floatArrayOf(-1.2f, -0.3f, 0.7f, 1.8f)
+        val upstream = floatArrayOf(0.4f, -0.8f, 0.3f, 1.1f)
+        val scale = Float16ParameterArray(input.size)
+        for (index in scale.indices) {
+            scale[index] = 0.7f + index * 0.2f
+        }
+        val inputGradient = FloatArray(input.size)
+        val scaleGradient = FloatArray(input.size)
+        val normalized = FloatArray(input.size)
+        val epsilon = 1.0e-3f
+
+        ArgusRmsNorm.backward(input, scale, upstream, inputGradient, scaleGradient)
+
+        for (index in scale.indices) {
+            val original = scale[index]
+            scale[index] = original + epsilon
+            ArgusRmsNorm.normalize(input, scale, normalized)
+            val positive = dot(normalized, upstream)
+
+            scale[index] = original - epsilon
+            ArgusRmsNorm.normalize(input, scale, normalized)
+            val negative = dot(normalized, upstream)
+
+            scale[index] = original
+            val numerical = (positive - negative) / (2f * epsilon)
+            assertTrue(
+                "Scale gradient mismatch at $index: analytic=${scaleGradient[index]}, numerical=$numerical",
+                abs(scaleGradient[index] - numerical) <= 3.0e-3f
+            )
+        }
+    }
+
+    @Test
     fun rejectsMismatchedTensorShapes() {
         assertThrows(IllegalArgumentException::class.java) {
             ArgusRmsNorm.normalize(floatArrayOf(1f, 2f), FloatArray(1))
