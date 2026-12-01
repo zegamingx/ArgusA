@@ -5072,7 +5072,12 @@ class ArgusNeuralEngine private constructor(
                         "ARG5 tensor data type is not supported by the ARG5 trainer."
                     }
                     val rawName = String(input.readFully(nameLength), Charsets.UTF_8)
-                    val name = if (!rawName.startsWith("layers.") && !rawName.startsWith("token.") && !rawName.startsWith("lm_head.")) {
+                    val name = if (
+                        !rawName.startsWith("layers.") &&
+                        !rawName.startsWith("token.") &&
+                        !rawName.startsWith("lm_head.") &&
+                        !rawName.startsWith("final_norm.")
+                    ) {
                         "layers.0.$rawName"
                     } else {
                         rawName
