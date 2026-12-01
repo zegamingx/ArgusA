@@ -20,7 +20,8 @@ enum class ArgusPositionEncodingKind {
 }
 
 enum class ArgusNormalizationKind {
-    LAYER_NORM
+    LAYER_NORM,
+    PRE_RMS_NORM
 }
 
 data class ArgusArchitectureConfig(
@@ -37,7 +38,7 @@ data class ArgusArchitectureConfig(
     val feedForwardKind: ArgusFeedForwardKind = ArgusFeedForwardKind.SWIGLU,
     val positionEncodingKind: ArgusPositionEncodingKind =
         ArgusPositionEncodingKind.ROTARY,
-    val normalizationKind: ArgusNormalizationKind = ArgusNormalizationKind.LAYER_NORM,
+    val normalizationKind: ArgusNormalizationKind = ArgusNormalizationKind.PRE_RMS_NORM,
     val tokenEmbeddingsAreTied: Boolean = false
 ) {
     init {
@@ -74,8 +75,8 @@ data class ArgusArchitectureConfig(
         get() = hiddenSize / attentionHeadCount
 
     companion object {
-        const val CURRENT_SCHEMA_VERSION = 1
-        const val DEFAULT_ARCHITECTURE_ID = "argus.transformer.swiglu.rope.v2"
+        const val CURRENT_SCHEMA_VERSION = 2
+        const val DEFAULT_ARCHITECTURE_ID = "argus.transformer.swiglu.rope.prerms.v3"
         const val MINIMUM_VOCABULARY_SIZE = 9
     }
 }
@@ -141,8 +142,8 @@ object ArgusArchitectureParameterEstimator {
      * - optional LoRA A/B matrices for Q and V per layer;
      * - a fixed sinusoidal position table when selected.
      *
-     * Linear projections currently have no bias vectors and normalization has no
-     * learned affine vectors, matching the implemented legacy engine.
+     * Linear projections have no bias vectors. The current Pre-RMSNorm variant is
+     * scale-free and therefore has no learned normalization tensors.
      */
     fun estimate(config: ArgusArchitectureConfig): ArgusParameterBreakdown {
         val hidden = config.hiddenSize.toLong()
