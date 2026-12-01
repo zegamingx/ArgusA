@@ -108,8 +108,8 @@ class ArgusRmsNormTest {
             inputGradient = gradient
         )
 
-        assertTrue(output.all(Float::isFinite))
-        assertTrue(gradient.all(Float::isFinite))
+        assertTrue(output.all { value -> value.isFinite() })
+        assertTrue(gradient.all { value -> value.isFinite() })
         assertEquals(0f, output.sum(), 0f)
     }
 
