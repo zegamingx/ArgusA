@@ -3132,8 +3132,8 @@ class ArgusNeuralEngine private constructor(
                         "wQ", "attention.query.weight" -> lg.gradWQ
                         "wK", "attention.key.weight" -> lg.gradWK
                         "wV", "attention.value.weight" -> lg.gradWV
-                        "normalization.attention.scale" -> lg.gradAttentionNormScale
-                        "normalization.feed_forward.scale" -> lg.gradFeedForwardNormScale
+                        "normalization.attention.scale", "attentionNormScale" -> lg.gradAttentionNormScale
+                        "normalization.feed_forward.scale", "feedForwardNormScale" -> lg.gradFeedForwardNormScale
                         "loraQa", "adapter.q.a" -> lg.gradLoraQa
                         "loraQb", "adapter.q.b" -> lg.gradLoraQb
                         "loraVa", "adapter.v.a" -> lg.gradLoraVa
@@ -3151,8 +3151,8 @@ class ArgusNeuralEngine private constructor(
                         "wQ" -> lg.gradWQ
                         "wK" -> lg.gradWK
                         "wV" -> lg.gradWV
-                        "attentionNormScale" -> lg.gradAttentionNormScale
-                        "feedForwardNormScale" -> lg.gradFeedForwardNormScale
+                        "normalization.attention.scale", "attentionNormScale" -> lg.gradAttentionNormScale
+                        "normalization.feed_forward.scale", "feedForwardNormScale" -> lg.gradFeedForwardNormScale
                         "loraQa" -> lg.gradLoraQa
                         "loraQb" -> lg.gradLoraQb
                         "loraVa" -> lg.gradLoraVa
