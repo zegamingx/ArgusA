@@ -66,15 +66,19 @@ class ArgusRmsNormTest {
         for (index in scale.indices) {
             val original = scale[index]
             scale[index] = original + epsilon
+            val plusParameterValue = scale[index]
             ArgusRmsNorm.normalize(input, scale, normalized)
             val positive = dot(normalized, upstream)
 
             scale[index] = original - epsilon
+            val minusParameterValue = scale[index]
             ArgusRmsNorm.normalize(input, scale, normalized)
             val negative = dot(normalized, upstream)
 
             scale[index] = original
-            val numerical = (positive - negative) / (2f * epsilon)
+            val representedDelta = plusParameterValue - minusParameterValue
+            assertTrue("FP16 scale perturbation must be representable.", representedDelta > 0f)
+            val numerical = (positive - negative) / representedDelta
             assertTrue(
                 "Scale gradient mismatch at $index: analytic=${scaleGradient[index]}, numerical=$numerical",
                 abs(scaleGradient[index] - numerical) <= 3.0e-3f
