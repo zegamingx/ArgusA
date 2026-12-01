@@ -7,7 +7,7 @@ import org.junit.Test
 class ArgusArchitectureConfigTest {
 
     @Test
-    fun oneLayerEstimateMatchesTheLegacyEngineTensorLayout() {
+    fun oneLayerEstimateIncludesLearnedPreRmsNormScales() {
         val config = ArgusArchitectureConfig(
             layerCount = 1,
             hiddenSize = 16,
@@ -46,6 +46,8 @@ class ArgusArchitectureConfigTest {
         assertEquals(singleLayer.attentionParameters * 8L, eightLayers.attentionParameters)
         assertEquals(singleLayer.feedForwardParameters * 8L, eightLayers.feedForwardParameters)
         assertEquals(singleLayer.adapterParameters * 8L, eightLayers.adapterParameters)
+        assertEquals(192L, singleLayer.normalizationParameters)
+        assertEquals(1_088L, eightLayers.normalizationParameters)
     }
 
     @Test
@@ -70,7 +72,7 @@ class ArgusArchitectureConfigTest {
     }
 
     @Test
-    fun defaultArchitectureContractIsTheRotaryV2Lineage() {
+    fun defaultArchitectureContractUsesPreRmsNormV3Identity() {
         val config = ArgusArchitectureConfig(
             layerCount = 1,
             hiddenSize = 16,
@@ -88,6 +90,7 @@ class ArgusArchitectureConfigTest {
         )
         assertEquals(ArgusPositionEncodingKind.ROTARY, config.positionEncodingKind)
         assertEquals(ArgusNormalizationKind.PRE_RMS_NORM, config.normalizationKind)
+        assertEquals(2, config.schemaVersion)
 
         val estimate = ArgusArchitectureParameterEstimator.estimate(config)
         assertEquals(0L, estimate.fixedPositionBufferElements)
