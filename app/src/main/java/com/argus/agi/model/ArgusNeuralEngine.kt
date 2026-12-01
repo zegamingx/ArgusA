@@ -554,7 +554,7 @@ class ArgusNeuralEngine private constructor(
 
     // LM Output Head
     private var wHead = Float16ParameterArray(vocabCap * dModel)
-    private val finalNormScale = Float16ParameterArray(dModel)
+    internal val finalNormScale = Float16ParameterArray(dModel)
 
     // LM and Embedding Optimizer Moments
     private var mHead = FloatArray(vocabCap * dModel)
