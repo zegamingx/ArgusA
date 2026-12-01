@@ -2143,6 +2143,14 @@ class TrainingManager internal constructor(
                     "The conversational baseline could not be persisted."
                 }
             }
+            publishTrainingPipelineProgress(
+                stage = TrainingPipelineStage.PREPARING_BASELINE,
+                documentTitle = activeTitle,
+                fraction = 1f,
+                completedItems = validationTurns.toLong(),
+                totalItems = validationTurns.toLong(),
+                detail = "The accepted conversational baseline is verified. Preparing the first training batch."
+            )
 
             setConversationalValidationStatus(
                 ConversationValidationStatus.TRAINING,
