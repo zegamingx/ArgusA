@@ -80,8 +80,9 @@ class ArgusNeuralEngineGradientTest {
 
             val result = engine.trainStepDetailed("argus direct optimizer update")
 
-            assertEquals(1, result.optimizerUpdateCount)
-            assertEquals(1, engine.optimizerStep)
+            assertTrue(result.contextWindowCount > 0)
+            assertEquals(result.contextWindowCount, result.optimizerUpdateCount)
+            assertEquals(result.optimizerUpdateCount, engine.optimizerStep)
             assertTrue(engine.finalNormScale.toFloatArray().all { value -> value.isFinite() })
             assertTrue(engine.blocks[0].attentionNormScale.toFloatArray().all { value -> value.isFinite() })
             assertTrue(engine.blocks[0].feedForwardNormScale.toFloatArray().all { value -> value.isFinite() })
