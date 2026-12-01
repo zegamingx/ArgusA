@@ -80,12 +80,13 @@ class ArgusArchitectureConfigTest {
             adapterRank = 2
         )
 
-        assertEquals("argus.transformer.swiglu.rope.v2", config.architectureId)
+        assertEquals("argus.transformer.swiglu.rope.prerms.v3", config.architectureId)
         assertEquals(
-            "argus.transformer.swiglu.rope.v2",
+            "argus.transformer.swiglu.rope.prerms.v3",
             ArgusArchitectureConfig.DEFAULT_ARCHITECTURE_ID
         )
         assertEquals(ArgusPositionEncodingKind.ROTARY, config.positionEncodingKind)
+        assertEquals(ArgusNormalizationKind.PRE_RMS_NORM, config.normalizationKind)
 
         val estimate = ArgusArchitectureParameterEstimator.estimate(config)
         assertEquals(0L, estimate.fixedPositionBufferElements)
