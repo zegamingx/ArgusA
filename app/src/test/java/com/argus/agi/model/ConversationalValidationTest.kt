@@ -23,7 +23,7 @@ class ConversationalValidationTest {
 
         ConversationalValidationEvaluator.evaluate(
             cases = suite,
-            onProgress = progress::add
+            onProgress = { update -> progress.add(update) }
         ) { "A local validation response." }
 
         assertEquals(4, progress.size)
