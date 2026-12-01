@@ -4767,6 +4767,14 @@ class TrainingManager internal constructor(
                 stepDurationMs = perItemDurationMs
             )
         }
+        publishTrainingPipelineProgress(
+            stage = TrainingPipelineStage.COMMITTING_BATCH,
+            documentTitle = batchTitle,
+            detail = "Persisting optimizer results, checkpoint integrity, and durable queue state.",
+            fraction = 0f,
+            completedItems = 0L,
+            totalItems = items.size.toLong()
+        )
         TrainingCommitJournal.writeCommitted(
             file = trainingCommitJournalFile,
             baselineOptimizerStep = baselineOptimizerStep,
