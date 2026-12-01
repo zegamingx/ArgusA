@@ -5,6 +5,7 @@ import androidx.test.core.app.ApplicationProvider
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.max
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -17,6 +18,81 @@ class ArgusNeuralEngineGradientTest {
 
     private val context: Context
         get() = ApplicationProvider.getApplicationContext()
+
+    @Test
+    fun accumulatedTrainingUpdatesWithLearnableRmsNormParameters() {
+        val checkpoint = File(context.filesDir, "argus_model_weights.bin")
+        val previousCheckpoint = checkpoint.takeIf(File::isFile)?.readBytes()
+
+        try {
+            checkpoint.delete()
+            val engine = ArgusNeuralEngine.createBlocking(
+                context = context,
+                config = EngineConfig(
+                    dModel = 16,
+                    nHeads = 4,
+                    dFf = 32,
+                    maxSeqLen = 16,
+                    loraRank = 2,
+                    trainingBatchSize = 2,
+                    gradientAccumulationEnabled = true
+                )
+            )
+
+            val result = engine.trainBatchDetailed(
+                texts = listOf("argus dense training", "rms norm update"),
+                autoCheckpoint = false
+            )
+
+            assertEquals(2, result.samples.size)
+            assertEquals(1, result.optimizerUpdateCount)
+            assertEquals(1, engine.optimizerStep)
+            assertTrue(engine.finalNormScale.toFloatArray().all { value -> value.isFinite() })
+            assertTrue(engine.blocks[0].attentionNormScale.toFloatArray().all { value -> value.isFinite() })
+            assertTrue(engine.blocks[0].feedForwardNormScale.toFloatArray().all { value -> value.isFinite() })
+        } finally {
+            if (previousCheckpoint == null) {
+                checkpoint.delete()
+            } else {
+                checkpoint.writeBytes(previousCheckpoint)
+            }
+        }
+    }
+
+    @Test
+    fun directTrainingUpdatesWithLearnableRmsNormParameters() {
+        val checkpoint = File(context.filesDir, "argus_model_weights.bin")
+        val previousCheckpoint = checkpoint.takeIf(File::isFile)?.readBytes()
+
+        try {
+            checkpoint.delete()
+            val engine = ArgusNeuralEngine.createBlocking(
+                context = context,
+                config = EngineConfig(
+                    dModel = 16,
+                    nHeads = 4,
+                    dFf = 32,
+                    maxSeqLen = 16,
+                    loraRank = 2,
+                    gradientAccumulationEnabled = false
+                )
+            )
+
+            val result = engine.trainStepDetailed("argus direct optimizer update")
+
+            assertEquals(1, result.optimizerUpdateCount)
+            assertEquals(1, engine.optimizerStep)
+            assertTrue(engine.finalNormScale.toFloatArray().all { value -> value.isFinite() })
+            assertTrue(engine.blocks[0].attentionNormScale.toFloatArray().all { value -> value.isFinite() })
+            assertTrue(engine.blocks[0].feedForwardNormScale.toFloatArray().all { value -> value.isFinite() })
+        } finally {
+            if (previousCheckpoint == null) {
+                checkpoint.delete()
+            } else {
+                checkpoint.writeBytes(previousCheckpoint)
+            }
+        }
+    }
 
     @Test
     fun analyticGradientsMatchCentralFiniteDifferencesAcrossTrainableParameters() {
