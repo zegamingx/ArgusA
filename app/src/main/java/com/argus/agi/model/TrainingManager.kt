@@ -3626,6 +3626,11 @@ class TrainingManager internal constructor(
                     } catch (error: Throwable) {
                         logError("Could not prepare the conversational training baseline.", error)
                         _isTrainingPaused.value = true
+                        publishTrainingPipelineProgress(
+                            stage = TrainingPipelineStage.FAILED,
+                            documentTitle = firstQueuedItem.documentTitle ?: firstQueuedItem.title,
+                            detail = error.message ?: "The accepted conversational baseline could not be secured."
+                        )
                         publishTrainingRecoveryStatus(
                             phase = TrainingRecoveryPhase.BLOCKED,
                             message = "Training baseline preparation failed.",
@@ -4575,7 +4580,7 @@ class TrainingManager internal constructor(
                     stage = TrainingPipelineStage.PREPARING_TOKENIZER_CORPUS,
                     documentTitle = documentTitle,
                     detail = "Loaded ${sampling.samples.size} tokenizer samples from ${sampling.totalChunkCount} document chunks.",
-                    fraction = 0.35f,
+                    fraction = if (requestedSampleCount > 0) 0.35f else 0f,
                     completedItems = requestedSampleCount.toLong(),
                     totalItems = requestedSampleCount.toLong()
                 )
@@ -4693,7 +4698,7 @@ class TrainingManager internal constructor(
             stage = TrainingPipelineStage.HYDRATING_BATCH,
             documentTitle = batchTitle,
             detail = "Loading ${items.size} queued training sample(s) from the local corpus.",
-            fraction = 0f,
+            fraction = null,
             completedItems = 0L,
             totalItems = items.size.toLong()
         )
@@ -4723,7 +4728,7 @@ class TrainingManager internal constructor(
             stage = TrainingPipelineStage.PREPARING_CHECKPOINT,
             documentTitle = batchTitle,
             detail = "Saving the verified model and tokenizer baseline before the optimizer transaction.",
-            fraction = 0f
+            fraction = null
         )
 
         // Save the exact model/tokenizer/optimizer baseline before preparing the
@@ -4779,7 +4784,7 @@ class TrainingManager internal constructor(
             stage = TrainingPipelineStage.COMMITTING_BATCH,
             documentTitle = batchTitle,
             detail = "Persisting optimizer results, checkpoint integrity, and durable queue state.",
-            fraction = 0f,
+            fraction = null,
             completedItems = 0L,
             totalItems = items.size.toLong()
         )
