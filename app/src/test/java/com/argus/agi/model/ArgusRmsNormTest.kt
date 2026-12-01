@@ -1,0 +1,84 @@
+package com.argus.agi.model
+
+import kotlin.math.abs
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ArgusRmsNormTest {
+
+    @Test
+    fun normalizedVectorHasUnitRootMeanSquareWithinEpsilonTolerance() {
+        val input = floatArrayOf(-3.0f, -1.0f, 0.5f, 2.0f, 4.0f)
+        val output = FloatArray(input.size)
+
+        ArgusRmsNorm.normalize(input, output)
+
+        val meanSquare = output.sumOf { value -> value * value } / output.size.toFloat()
+        assertTrue("RMSNorm output should have near-unit RMS.", abs(meanSquare - 1f) < 1.0e-4f)
+    }
+
+    @Test
+    fun backwardMatchesFiniteDifferencesForNonUniformInput() {
+        val input = floatArrayOf(-1.7f, -0.4f, 0.2f, 1.1f, 2.3f, -0.8f)
+        val upstream = floatArrayOf(0.3f, -0.7f, 0.2f, 1.2f, -0.5f, 0.8f)
+        val analytical = FloatArray(input.size)
+        val normalized = FloatArray(input.size)
+        val epsilon = 1.0e-3f
+
+        ArgusRmsNorm.backward(input, upstream, analytical)
+
+        for (index in input.indices) {
+            val original = input[index]
+            input[index] = original + epsilon
+            ArgusRmsNorm.normalize(input, normalized)
+            val positive = dot(normalized, upstream)
+
+            input[index] = original - epsilon
+            ArgusRmsNorm.normalize(input, normalized)
+            val negative = dot(normalized, upstream)
+
+            input[index] = original
+            val numerical = (positive - negative) / (2f * epsilon)
+            assertTrue(
+                "Gradient mismatch at $index: analytic=${analytical[index]}, numerical=$numerical",
+                abs(analytical[index] - numerical) <= 2.0e-3f
+            )
+        }
+    }
+
+    @Test
+    fun rejectsMismatchedTensorShapes() {
+        assertThrows(IllegalArgumentException::class.java) {
+            ArgusRmsNorm.normalize(floatArrayOf(1f, 2f), FloatArray(1))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            ArgusRmsNorm.backward(
+                input = floatArrayOf(1f, 2f),
+                outputGradient = floatArrayOf(1f, 2f),
+                inputGradient = FloatArray(1)
+            )
+        }
+    }
+
+    @Test
+    fun zeroInputRemainsFinite() {
+        val output = FloatArray(4)
+        val gradient = FloatArray(4)
+
+        ArgusRmsNorm.normalize(FloatArray(4), output)
+        ArgusRmsNorm.backward(
+            input = FloatArray(4),
+            outputGradient = floatArrayOf(1f, -2f, 3f, -4f),
+            inputGradient = gradient
+        )
+
+        assertTrue(output.all(Float::isFinite))
+        assertTrue(gradient.all(Float::isFinite))
+        assertEquals(0f, output.sum(), 0f)
+    }
+
+    private fun dot(left: FloatArray, right: FloatArray): Float =
+        left.indices.sumOf { index -> left[index] * right[index] }
+}
