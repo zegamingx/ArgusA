@@ -52,7 +52,10 @@ class ArgusNeuralEngineGradientTest {
                 "loraQa",
                 "loraQb",
                 "loraVa",
-                "loraVb"
+                "loraVb",
+                "final_norm.scale",
+                "layers.0.normalization.attention.scale",
+                "layers.0.normalization.feed_forward.scale"
             )
 
             for (parameterName in parameters) {
