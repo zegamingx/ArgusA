@@ -255,7 +255,7 @@ class CorpusTokenizerSamplingTest {
                 documentId = documentId,
                 maxSampleChunks = chunkCount,
                 maxCharactersPerChunk = 64,
-                onProgress = { processed, total -> progress += processed to total }
+                onProgress = { processed, total -> progress.add(processed to total) }
             )
 
             assertEquals(chunkCount, result.totalChunkCount)
