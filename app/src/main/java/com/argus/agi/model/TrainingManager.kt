@@ -3727,10 +3727,21 @@ class TrainingManager internal constructor(
                                 }
                             )
                             completeConversationalTrainingRun(runHadFailures)
+                            val completionState = _conversationalValidationState.value
+                            val completionFailed =
+                                completionState.status == ConversationValidationStatus.FAILED
                             publishTrainingPipelineProgress(
-                                stage = TrainingPipelineStage.WAITING,
+                                stage = if (completionFailed) {
+                                    TrainingPipelineStage.FAILED
+                                } else {
+                                    TrainingPipelineStage.WAITING
+                                },
                                 documentTitle = null,
-                                detail = "Candidate evaluation and checkpoint finalization are complete. The local queue is standing by."
+                                detail = if (completionFailed) {
+                                    completionState.message
+                                } else {
+                                    "Candidate evaluation and checkpoint finalization are complete. The local queue is standing by."
+                                }
                             )
                             validationRunActive = false
                             validationRunHadFailures = false
