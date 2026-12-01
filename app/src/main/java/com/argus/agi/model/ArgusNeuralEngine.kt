@@ -58,13 +58,17 @@ data class EngineConfig(
     val trainingBatchSize: Int = modelTier.defaultTrainingBatchSize,
     val gradientAccumulationEnabled: Boolean = true,
     val initialVocabularyCapacity: Int = tokenizerConfig.maxVocabularySize,
-    val positionEncoding: ArgusPositionEncodingKind = ArgusPositionEncodingKind.ROTARY
+    val positionEncoding: ArgusPositionEncodingKind = ArgusPositionEncodingKind.ROTARY,
+    val normalizationKind: ArgusNormalizationKind = ArgusNormalizationKind.PRE_RMS_NORM
 ) {
     init {
         require(dModel > 0) { "dModel must be positive." }
         require(positionEncoding == ArgusPositionEncodingKind.ROTARY) {
             "The executable engine implements rotary position embeddings only; " +
                 "the fixed sinusoidal table belongs to the retired v1 architecture."
+        }
+        require(normalizationKind == ArgusNormalizationKind.PRE_RMS_NORM) {
+            "The executable engine currently supports Pre-RMSNorm only."
         }
         require(nHeads > 0 && dModel % nHeads == 0) {
             "nHeads must be positive and divide dModel evenly."
@@ -98,7 +102,8 @@ data class EngineConfig(
             vocabularySize = initialVocabularyCapacity,
             contextLength = maxSeqLen,
             adapterRank = loraRank,
-            positionEncodingKind = positionEncoding
+            positionEncodingKind = positionEncoding,
+            normalizationKind = normalizationKind
         )
         val parameterBreakdown = ArgusArchitectureParameterEstimator
             .estimate(estimatedArchitecture)
@@ -1232,6 +1237,8 @@ class ArgusNeuralEngine private constructor(
             val act = FloatArray(dFf)
             val down = FloatArray(dModel)
             val h2 = FloatArray(dModel)
+            val normalizedHidden = FloatArray(dModel)
+            val normalizedH1 = FloatArray(dModel)
             val logits = FloatArray(currentVocab)
 
             val embedScale = sqrt(dModel.toFloat())
@@ -1243,16 +1250,17 @@ class ArgusNeuralEngine private constructor(
                 for (layer in 0 until layerCount) {
                     generationContext.ensureActive()
                     val b = blocks[layer]
-                    computeLinear(hidden, b.wK, dModel, dModel, k)
+                    ArgusRmsNorm.normalize(hidden, normalizedHidden)
+                    computeLinear(normalizedHidden, b.wK, dModel, dModel, k)
                     // Keys enter the cache already rotated for their position;
                     // queries are rotated for the current position, matching
                     // the training forward pass exactly.
                     RotaryPositionEncoding.rotateRowInPlace(k, nHeads, headDim, pos)
                     System.arraycopy(k, 0, kCache[layer], pos * dModel, dModel)
-                    computeLinearWithLora(hidden, b.wV, b.loraVa, b.loraVb, dModel, dModel, loraRank, loraMid, v)
+                    computeLinearWithLora(normalizedHidden, b.wV, b.loraVa, b.loraVb, dModel, dModel, loraRank, loraMid, v)
                     System.arraycopy(v, 0, vCache[layer], pos * dModel, dModel)
 
-                    computeLinearWithLora(hidden, b.wQ, b.loraQa, b.loraQb, dModel, dModel, loraRank, loraMid, q)
+                    computeLinearWithLora(normalizedHidden, b.wQ, b.loraQa, b.loraQb, dModel, dModel, loraRank, loraMid, q)
                     RotaryPositionEncoding.rotateRowInPlace(q, nHeads, headDim, pos)
 
                     attnOut.fill(0f)
@@ -1293,17 +1301,16 @@ class ArgusNeuralEngine private constructor(
 
                     computeLinear(attnOut, b.wO, dModel, dModel, projBuf)
                     for (d in 0 until dModel) h1[d] = hidden[d] + projBuf[d]
-                    layerNormInPlace(h1, dModel)
+                    ArgusRmsNorm.normalize(h1, normalizedH1)
 
-                    computeLinear(h1, b.wGate, dModel, dFf, gate)
-                    computeLinear(h1, b.wUp, dModel, dFf, up)
+                    computeLinear(normalizedH1, b.wGate, dModel, dFf, gate)
+                    computeLinear(normalizedH1, b.wUp, dModel, dFf, up)
                     for (d in 0 until dFf) {
                         val sig = 1.0f / (1.0f + exp(-gate[d]))
                         act[d] = (gate[d] * sig) * up[d]
                     }
                     computeLinear(act, b.wDown, dFf, dModel, down)
                     for (d in 0 until dModel) h2[d] = h1[d] + down[d]
-                    layerNormInPlace(h2, dModel)
                     System.arraycopy(h2, 0, hidden, 0, dModel)
                 }
             }
@@ -1320,15 +1327,16 @@ class ArgusNeuralEngine private constructor(
                 for (layer in 0 until layerCount) {
                     generationContext.ensureActive()
                     val b = blocks[layer]
+                    ArgusRmsNorm.normalize(hidden, normalizedHidden)
                     if (step > 0) {
-                        computeLinear(hidden, b.wK, dModel, dModel, k)
+                        computeLinear(normalizedHidden, b.wK, dModel, dModel, k)
                         RotaryPositionEncoding.rotateRowInPlace(k, nHeads, headDim, currentPos)
                         System.arraycopy(k, 0, kCache[layer], currentPos * dModel, dModel)
-                        computeLinearWithLora(hidden, b.wV, b.loraVa, b.loraVb, dModel, dModel, loraRank, loraMid, v)
+                        computeLinearWithLora(normalizedHidden, b.wV, b.loraVa, b.loraVb, dModel, dModel, loraRank, loraMid, v)
                         System.arraycopy(v, 0, vCache[layer], currentPos * dModel, dModel)
                     }
 
-                    computeLinearWithLora(hidden, b.wQ, b.loraQa, b.loraQb, dModel, dModel, loraRank, loraMid, q)
+                    computeLinearWithLora(normalizedHidden, b.wQ, b.loraQa, b.loraQb, dModel, dModel, loraRank, loraMid, q)
                     RotaryPositionEncoding.rotateRowInPlace(q, nHeads, headDim, currentPos)
 
                     attnOut.fill(0f)
@@ -1369,25 +1377,25 @@ class ArgusNeuralEngine private constructor(
 
                     computeLinear(attnOut, b.wO, dModel, dModel, projBuf)
                     for (d in 0 until dModel) h1[d] = hidden[d] + projBuf[d]
-                    layerNormInPlace(h1, dModel)
+                    ArgusRmsNorm.normalize(h1, normalizedH1)
 
-                    computeLinear(h1, b.wGate, dModel, dFf, gate)
-                    computeLinear(h1, b.wUp, dModel, dFf, up)
+                    computeLinear(normalizedH1, b.wGate, dModel, dFf, gate)
+                    computeLinear(normalizedH1, b.wUp, dModel, dFf, up)
                     for (d in 0 until dFf) {
                         val sig = 1.0f / (1.0f + exp(-gate[d]))
                         act[d] = (gate[d] * sig) * up[d]
                     }
                     computeLinear(act, b.wDown, dFf, dModel, down)
                     for (d in 0 until dModel) h2[d] = h1[d] + down[d]
-                    layerNormInPlace(h2, dModel)
                     System.arraycopy(h2, 0, hidden, 0, dModel)
                 }
 
+                ArgusRmsNorm.normalize(hidden, normalizedHidden)
                 for (vIdx in 0 until currentVocab) {
                     if ((vIdx and 0x3F) == 0) generationContext.ensureActive()
                     var sum = 0f
                     val wOff = vIdx * dModel
-                    for (d in 0 until dModel) sum += hidden[d] * wHead[wOff + d]
+                    for (d in 0 until dModel) sum += normalizedHidden[d] * wHead[wOff + d]
                     logits[vIdx] = sum
                 }
 
@@ -2219,6 +2227,7 @@ class ArgusNeuralEngine private constructor(
             val mQ = Array(seqLen) { FloatArray(loraRank) }
             val mV = Array(seqLen) { FloatArray(loraRank) }
             val attnWeights = Array(nHeads) { Array(seqLen) { FloatArray(seqLen) } }
+            val attentionInputNorm = Array(seqLen) { FloatArray(dModel) }
             val attnOut = Array(seqLen) { FloatArray(dModel) }
             val h1PreLN = Array(seqLen) { FloatArray(dModel) }
             val h1 = Array(seqLen) { FloatArray(dModel) }
@@ -2237,9 +2246,12 @@ class ArgusNeuralEngine private constructor(
             val b = blocks[layer]
             val lf = layerForwards[layer]
             val layerInput = if (layer == 0) x else layerForwards[layer - 1].h2
+            for (time in 0 until seqLen) {
+                ArgusRmsNorm.normalize(layerInput[time], lf.attentionInputNorm[time])
+            }
 
             computeBatchedLinear(
-                inputs = arrayOf(layerInput, layerInput, layerInput),
+                inputs = arrayOf(lf.attentionInputNorm, lf.attentionInputNorm, lf.attentionInputNorm),
                 weights = arrayOf(b.wQ, b.wK, b.wV),
                 outputs = arrayOf(lf.q, lf.k, lf.v),
                 inputColumns = dModel,
@@ -2247,8 +2259,8 @@ class ArgusNeuralEngine private constructor(
             )
 
             for (t in 0 until seqLen) {
-                addLoraProjection(layerInput[t], b.loraQa, b.loraQb, dModel, dModel, loraRank, lf.mQ[t], lf.q[t])
-                addLoraProjection(layerInput[t], b.loraVa, b.loraVb, dModel, dModel, loraRank, lf.mV[t], lf.v[t])
+                addLoraProjection(lf.attentionInputNorm[t], b.loraQa, b.loraQb, dModel, dModel, loraRank, lf.mQ[t], lf.q[t])
+                addLoraProjection(lf.attentionInputNorm[t], b.loraVa, b.loraVb, dModel, dModel, loraRank, lf.mV[t], lf.v[t])
             }
 
             // Rotary position embedding: rotate queries and keys in place, per
@@ -2304,52 +2316,41 @@ class ArgusNeuralEngine private constructor(
                     for (d in 0 until dModel) lf.h1PreLN[t][d] += layerInput[t][d]
                 }
             }
-            if (!residentAttentionCompleted) {
-                for (t in 0 until seqLen) {
-                    System.arraycopy(lf.h1PreLN[t], 0, lf.h1[t], 0, dModel)
-                    layerNormInPlace(lf.h1[t], dModel)
+            for (time in 0 until seqLen) {
+                ArgusRmsNorm.normalize(lf.h1PreLN[time], lf.h1[time])
+            }
+
+            computeLinearBatch(lf.h1, b.wGate, dModel, dFf, lf.gate)
+            computeLinearBatch(lf.h1, b.wUp, dModel, dFf, lf.up)
+            val residentSwiGluCompleted = VulkanTrainingBackend.tryApplyResidentSwiGlu(
+                gateRows = lf.gate,
+                upRows = lf.up,
+                outputRows = lf.act
+            )
+            if (!residentSwiGluCompleted) {
+                for (time in 0 until seqLen) {
+                    for (dimension in 0 until dFf) {
+                        val sigmoid = 1.0f / (1.0f + exp(-lf.gate[time][dimension]))
+                        lf.act[time][dimension] =
+                            (lf.gate[time][dimension] * sigmoid) * lf.up[time][dimension]
+                    }
                 }
             }
 
-            val residentFeedForwardCompleted =
-                VulkanTrainingBackend.tryApplyResidentFeedForward(
-                    inputRows = lf.h1,
-                    gateWeights = b.wGate,
-                    upWeights = b.wUp,
-                    downWeights = b.wDown,
-                    gateRows = lf.gate,
-                    upRows = lf.up,
-                    activationRows = lf.act,
-                    projectedOutputRows = lf.h2PreLN,
-                    normalizedOutputRows = lf.h2
-                )
-            if (!residentFeedForwardCompleted) {
-                computeLinearBatch(lf.h1, b.wGate, dModel, dFf, lf.gate)
-                computeLinearBatch(lf.h1, b.wUp, dModel, dFf, lf.up)
-                val residentSwiGluCompleted = VulkanTrainingBackend.tryApplyResidentSwiGlu(
-                    gateRows = lf.gate,
-                    upRows = lf.up,
-                    outputRows = lf.act
-                )
-                if (!residentSwiGluCompleted) {
-                    for (t in 0 until seqLen) {
-                        for (d in 0 until dFf) {
-                            val sigmoid = 1.0f / (1.0f + exp(-lf.gate[t][d]))
-                            lf.act[t][d] = (lf.gate[t][d] * sigmoid) * lf.up[t][d]
-                        }
-                    }
+            computeLinearBatch(lf.act, b.wDown, dFf, dModel, lf.h2PreLN)
+            for (time in 0 until seqLen) {
+                for (dimension in 0 until dModel) {
+                    lf.h2PreLN[time][dimension] += lf.h1PreLN[time][dimension]
                 }
-
-                computeLinearBatch(lf.act, b.wDown, dFf, dModel, lf.h2PreLN)
-                for (t in 0 until seqLen) {
-                    for (d in 0 until dModel) lf.h2PreLN[t][d] += lf.h1[t][d]
-                    System.arraycopy(lf.h2PreLN[t], 0, lf.h2[t], 0, dModel)
-                    layerNormInPlace(lf.h2[t], dModel)
-                }
+                System.arraycopy(lf.h2PreLN[time], 0, lf.h2[time], 0, dModel)
             }
         }
 
-        val lastHidden = layerForwards[layerCount - 1].h2
+        val lastHiddenRaw = layerForwards[layerCount - 1].h2
+        val lastHidden = Array(seqLen) { FloatArray(dModel) }
+        for (time in 0 until seqLen) {
+            ArgusRmsNorm.normalize(lastHiddenRaw[time], lastHidden[time])
+        }
         computeLinearBatch(
             inputs = lastHidden,
             weights = wHead,
@@ -2508,14 +2509,18 @@ class ArgusNeuralEngine private constructor(
             }
         }
 
-        val dL_dh2PostLN = Array(seqLen) { FloatArray(dModel) }
+        val dL_dFinalNorm = Array(seqLen) { FloatArray(dModel) }
         computeLinearBatch(
             inputs = dLogits,
             weights = wHead,
             inputColumns = currentVocab,
             outputColumns = dModel,
-            outputs = dL_dh2PostLN
+            outputs = dL_dFinalNorm
         )
+        val dL_dh2Raw = Array(seqLen) { FloatArray(dModel) }
+        for (time in 0 until seqLen - 1) {
+            ArgusRmsNorm.backward(lastHiddenRaw[time], dL_dFinalNorm[time], dL_dh2Raw[time])
+        }
 
         val dLogitsByVocab = Array(currentVocab) { vocabIndex ->
             FloatArray(seqLen) { timeIndex -> dLogits[timeIndex][vocabIndex] }
@@ -2539,7 +2544,7 @@ class ArgusNeuralEngine private constructor(
             )
         }
 
-        var incomingGrad = dL_dh2PostLN
+        var incomingGrad = dL_dh2Raw
 
         // (2) Reverse Backpropagation through Transformer Blocks
         for (layer in layerCount - 1 downTo 0) {
@@ -2548,20 +2553,12 @@ class ArgusNeuralEngine private constructor(
             val lg = layerGrads[layer]
             val layerInput = if (layer == 0) x else layerForwards[layer - 1].h2
 
-            val dL_dh2PreLN = Array(seqLen) { FloatArray(dModel) }
-            val dL_dh1PostLN = Array(seqLen) { FloatArray(dModel) }
+            val dL_dh2PreLN = incomingGrad
             val dL_dh1PreLN = Array(seqLen) { FloatArray(dModel) }
             val dL_dattnOut = Array(seqLen) { FloatArray(dModel) }
             val dQ = Array(seqLen) { FloatArray(dModel) }
             val dK = Array(seqLen) { FloatArray(dModel) }
             val dV = Array(seqLen) { FloatArray(dModel) }
-
-            layerNormBackwardBatch(
-                incomingGradients = incomingGrad,
-                preLayerNormRows = lf.h2PreLN,
-                outputGradients = dL_dh2PreLN,
-                rowCount = seqLen - 1
-            )
 
             val dActRows = Array(seqLen) { FloatArray(dFf) }
             computeLinearBatch(
@@ -2669,20 +2666,21 @@ class ArgusNeuralEngine private constructor(
                 transposeWeights = true
             )
 
-            for (t in 0 until seqLen - 1) {
+            val feedForwardNormGradient = Array(seqLen) { FloatArray(dModel) }
+            for (time in 0 until seqLen - 1) {
                 for (dimension in 0 until dModel) {
-                    dL_dh1PostLN[t][dimension] =
-                        dHiddenFromGate[t][dimension] +
-                        dHiddenFromUp[t][dimension] +
-                        dL_dh2PreLN[t][dimension]
+                    feedForwardNormGradient[time][dimension] =
+                        dHiddenFromGate[time][dimension] + dHiddenFromUp[time][dimension]
+                }
+                ArgusRmsNorm.backward(
+                    input = lf.h1PreLN[time],
+                    outputGradient = feedForwardNormGradient[time],
+                    inputGradient = dL_dh1PreLN[time]
+                )
+                for (dimension in 0 until dModel) {
+                    dL_dh1PreLN[time][dimension] += dL_dh2PreLN[time][dimension]
                 }
             }
-            layerNormBackwardBatch(
-                incomingGradients = dL_dh1PostLN,
-                preLayerNormRows = lf.h1PreLN,
-                outputGradients = dL_dh1PreLN,
-                rowCount = seqLen - 1
-            )
 
             val attentionBackwardRows = seqLen - 1
             val attentionOutputRows = Array(attentionBackwardRows) { row -> lf.attnOut[row] }
@@ -2886,7 +2884,7 @@ class ArgusNeuralEngine private constructor(
             RotaryPositionEncoding.rotateRowsInPlace(dQ, nHeads, headDim, inverse = true)
             RotaryPositionEncoding.rotateRowsInPlace(dK, nHeads, headDim, inverse = true)
 
-            val inputRowsForGradient = Array(attentionBackwardRows) { row -> layerInput[row] }
+            val inputRowsForGradient = Array(attentionBackwardRows) { row -> lf.attentionInputNorm[row] }
             val transposedInputRows = transposeRows(inputRowsForGradient)
             val queryGradientRows = Array(attentionBackwardRows) { row -> dQ[row] }
             val keyGradientRows = Array(attentionBackwardRows) { row -> dK[row] }
@@ -3003,18 +3001,26 @@ class ArgusNeuralEngine private constructor(
             )
 
             val dLayerInput = Array(seqLen) { FloatArray(dModel) }
+            val attentionNormGradient = FloatArray(dModel)
             for (time in 0 until attentionBackwardRows) {
                 val queryInputGradient = inputGradientByProjection[0][time]
                 val keyInputGradient = inputGradientByProjection[1][time]
                 val valueInputGradient = inputGradientByProjection[2][time]
                 for (dimension in 0 until dModel) {
-                    dLayerInput[time][dimension] =
-                        dL_dh1PreLN[time][dimension] +
+                    attentionNormGradient[dimension] =
                         queryInputGradient[dimension] +
                         keyInputGradient[dimension] +
                         valueInputGradient[dimension] +
                         queryLoRaInputGradient[time][dimension] +
                         valueLoRaInputGradient[time][dimension]
+                }
+                ArgusRmsNorm.backward(
+                    input = layerInput[time],
+                    outputGradient = attentionNormGradient,
+                    inputGradient = dLayerInput[time]
+                )
+                for (dimension in 0 until dModel) {
+                    dLayerInput[time][dimension] += dL_dh1PreLN[time][dimension]
                 }
             }
 
