@@ -167,6 +167,8 @@ class ArgusViewModel(application: Application) : AndroidViewModel(application) {
     val streamedImportProgress: StateFlow<StreamedImportProgress?> = trainingManager.streamedImportProgress
     val tokenizerTrainingProgress: StateFlow<TokenizerTrainingStatus?> =
         trainingManager.tokenizerTrainingProgress
+    val trainingPipelineProgress: StateFlow<com.argus.agi.model.TrainingPipelineProgress> =
+        trainingManager.trainingPipelineProgress
 
     fun dismissStreamedImportProgress() {
         trainingManager.dismissStreamedImportProgress()
