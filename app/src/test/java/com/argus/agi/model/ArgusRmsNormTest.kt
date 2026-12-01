@@ -15,7 +15,7 @@ class ArgusRmsNormTest {
 
         ArgusRmsNorm.normalize(input, output)
 
-        val meanSquare = output.sumOf { value -> value * value } / output.size.toFloat()
+        val meanSquare = output.fold(0f) { sum, value -> sum + value * value } / output.size.toFloat()
         assertTrue("RMSNorm output should have near-unit RMS.", abs(meanSquare - 1f) < 1.0e-4f)
     }
 
@@ -113,6 +113,11 @@ class ArgusRmsNormTest {
         assertEquals(0f, output.sum(), 0f)
     }
 
-    private fun dot(left: FloatArray, right: FloatArray): Float =
-        left.indices.sumOf { index -> left[index] * right[index] }
+    private fun dot(left: FloatArray, right: FloatArray): Float {
+        var result = 0f
+        for (index in left.indices) {
+            result += left[index] * right[index]
+        }
+        return result
+    }
 }
