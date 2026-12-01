@@ -38,8 +38,9 @@ class ArgusNeuralEngineRotaryTest {
             )
 
             val architecture = engine.architectureConfig
-            assertEquals("argus.transformer.swiglu.rope.v2", architecture.architectureId)
+            assertEquals("argus.transformer.swiglu.rope.prerms.v3", architecture.architectureId)
             assertEquals(ArgusPositionEncodingKind.ROTARY, architecture.positionEncodingKind)
+            assertEquals(ArgusNormalizationKind.PRE_RMS_NORM, architecture.normalizationKind)
             assertEquals(0L, engine.parameterBreakdown.fixedPositionBufferElements)
             assertEquals(
                 engine.countTrainableParameters(),
