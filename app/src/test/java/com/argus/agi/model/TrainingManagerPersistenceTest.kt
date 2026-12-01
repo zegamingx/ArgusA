@@ -34,7 +34,7 @@ class TrainingManagerPersistenceTest {
 
     @Test
     fun screenTrainingRequiresConsentAndCanBeClearedWithoutCreatingReplayCorpus() = runBlocking {
-        withTrainingManager { database, repository, manager ->
+        withTrainingManager(initiallyPaused = true) { database, repository, manager ->
             manager.pauseTraining()
             val privacyPreferences = context.getSharedPreferences(
                 "argus_excluded_apps",
@@ -133,7 +133,7 @@ class TrainingManagerPersistenceTest {
 
     @Test
     fun completedRoomItemIsRetiredInsteadOfBeingRetriedFromMemory() = runBlocking {
-        withTrainingManager { _, repository, manager ->
+        withTrainingManager(initiallyPaused = true) { _, repository, manager ->
             manager.pauseTraining()
             manager.enqueueData(
                 source = "persistence-test",
@@ -156,7 +156,7 @@ class TrainingManagerPersistenceTest {
 
     @Test
     fun alreadyTrainingRoomRowReturnsQueuedWorkerTokenWithoutOptimizingTwice() = runBlocking {
-        withTrainingManager { _, repository, manager ->
+        withTrainingManager(initiallyPaused = true) { _, repository, manager ->
             manager.pauseTraining()
             manager.enqueueData(
                 source = "persistence-test",
@@ -208,7 +208,7 @@ class TrainingManagerPersistenceTest {
 
     @Test
     fun committedSecondItemIsDeferredFromQueuedOnlyBatchForSeparateFinalization() = runBlocking {
-        withTrainingManager { _, repository, manager ->
+        withTrainingManager(initiallyPaused = true) { _, repository, manager ->
             manager.pauseTraining()
             manager.enqueueData(
                 source = "persistence-test",
@@ -288,7 +288,7 @@ class TrainingManagerPersistenceTest {
 
     @Test
     fun missingRoomItemIsRetiredInsteadOfBeingRetriedFromMemory() = runBlocking {
-        withTrainingManager { _, repository, manager ->
+        withTrainingManager(initiallyPaused = true) { _, repository, manager ->
             manager.pauseTraining()
             manager.enqueueData(
                 source = "persistence-test",
@@ -310,7 +310,7 @@ class TrainingManagerPersistenceTest {
 
     @Test
     fun failedStartPersistenceRestoresItemWithoutTraining() = runBlocking {
-        withTrainingManager { database, repository, manager ->
+        withTrainingManager(initiallyPaused = true) { database, repository, manager ->
             manager.pauseTraining()
             manager.enqueueData(
                 source = "persistence-test",
@@ -341,7 +341,7 @@ class TrainingManagerPersistenceTest {
 
     @Test
     fun failedSavePersistenceDoesNotLeavePhantomQueuedItem() = runBlocking {
-        withTrainingManager { database, _, manager ->
+        withTrainingManager(initiallyPaused = true) { database, _, manager ->
             manager.pauseTraining()
             database.close()
 
@@ -464,7 +464,7 @@ class TrainingManagerPersistenceTest {
 
     @Test
     fun optimizerCommittedRowsSurviveInterruptedTrainingRecovery() = runBlocking {
-        withTrainingManager { _, repository, manager ->
+        withTrainingManager(initiallyPaused = true) { _, repository, manager ->
             manager.pauseTraining()
             val trainingItem = TrainingData(
                 source = "persistence-test",
@@ -497,7 +497,7 @@ class TrainingManagerPersistenceTest {
 
     @Test
     fun committedItemCanOnlyBeCompletedOnce() = runBlocking {
-        withTrainingManager { _, repository, manager ->
+        withTrainingManager(initiallyPaused = true) { _, repository, manager ->
             manager.pauseTraining()
             val item = TrainingData(
                 source = "persistence-test",
@@ -545,7 +545,8 @@ class TrainingManagerPersistenceTest {
                     if (reachedBoundary == boundary && failureInjected.complete(Unit)) {
                         throw IllegalStateException("Injected fault after $boundary")
                     }
-                }
+                },
+                initiallyPaused = true
             ) { _, repository, manager ->
                 manager.pauseTraining()
                 manager.enqueueData(
