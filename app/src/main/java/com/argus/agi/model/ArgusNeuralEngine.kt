@@ -4482,7 +4482,7 @@ class ArgusNeuralEngine private constructor(
     )
 
     private fun checkpointTensors(): List<NamedCheckpointTensor> {
-        val list = ArrayList<NamedCheckpointTensor>(6 + layerCount * 32)
+        val list = ArrayList<NamedCheckpointTensor>(9 + layerCount * 39)
         list.add(NamedCheckpointTensor("token.embedding.weight", wEmbed))
         list.add(NamedCheckpointTensor("token.embedding.adam_m", mEmbed))
         list.add(NamedCheckpointTensor("token.embedding.adam_v", vEmbed))
