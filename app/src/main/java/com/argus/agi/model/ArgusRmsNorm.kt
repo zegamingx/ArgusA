@@ -17,7 +17,7 @@ internal object ArgusRmsNorm {
         output: FloatArray,
         epsilon: Float = DEFAULT_EPSILON
     ) {
-        normalize(input, scale = null, output = output, epsilon = epsilon)
+        normalizeInternal(input, scale = null, output = output, epsilon = epsilon)
     }
 
     fun normalize(
@@ -26,10 +26,10 @@ internal object ArgusRmsNorm {
         output: FloatArray,
         epsilon: Float = DEFAULT_EPSILON
     ) {
-        normalize(input, scale as Float16ParameterArray?, output, epsilon)
+        normalizeInternal(input, scale, output, epsilon)
     }
 
-    private fun normalize(
+    private fun normalizeInternal(
         input: FloatArray,
         scale: Float16ParameterArray?,
         output: FloatArray,
@@ -69,7 +69,7 @@ internal object ArgusRmsNorm {
         inputGradient: FloatArray,
         epsilon: Float = DEFAULT_EPSILON
     ) {
-        backward(
+        backwardInternal(
             input = input,
             scale = null,
             outputGradient = outputGradient,
@@ -91,9 +91,9 @@ internal object ArgusRmsNorm {
         scaleGradient: FloatArray,
         epsilon: Float = DEFAULT_EPSILON
     ) {
-        backward(
+        backwardInternal(
             input = input,
-            scale = scale as Float16ParameterArray?,
+            scale = scale,
             outputGradient = outputGradient,
             inputGradient = inputGradient,
             scaleGradient = scaleGradient,
@@ -101,7 +101,7 @@ internal object ArgusRmsNorm {
         )
     }
 
-    private fun backward(
+    private fun backwardInternal(
         input: FloatArray,
         scale: Float16ParameterArray?,
         outputGradient: FloatArray,
