@@ -208,58 +208,74 @@ class TrainingManagerPersistenceTest {
 
     @Test
     fun committedSecondItemIsDeferredFromQueuedOnlyBatchForSeparateFinalization() = runBlocking {
-        withTrainingManager(initiallyPaused = true) { _, repository, manager ->
-            // Wait for startup reconciliation before manually claiming queue entries.
+        val workerReady = CompletableDeferred<Unit>()
+        val releaseWorker = CompletableDeferred<Unit>()
+        withTrainingManager(
+            initiallyPaused = true,
+            onWorkerReady = {
+                workerReady.complete(Unit)
+                releaseWorker.await()
+            }
+        ) { _, repository, manager ->
+            // Wait until startup reconciliation is complete and the worker is held
+            // before its first post-startup refill or committed-item finalization.
             manager.awaitTrainingWorkerReady()
-            manager.pauseTraining()
-            manager.enqueueData(
-                source = "persistence-test",
-                title = "Ordinary first batch item",
-                content = "This item remains queued and is claimed before the committed second item."
-            )
-            manager.enqueueData(
-                source = "persistence-test",
-                title = "Committed second batch item",
-                content = "This item already has a durable optimizer commit and must never enter processBatch."
-            )
-            awaitPersistence(manager)
+            withTimeout(5_000L) { workerReady.await() }
 
-            val queuedItems = manager.nextQueue.value.sortedBy(TrainingData::timestamp)
-            assertEquals(2, queuedItems.size)
-            val firstItem = queuedItems[0]
-            val committedItem = queuedItems[1]
-            repository.saveTrainingItem(
-                committedItem.copy(status = TrainingStatus.OPTIMIZER_COMMITTED)
-            )
+            try {
+                manager.pauseTraining()
+                manager.enqueueData(
+                    source = "persistence-test",
+                    title = "Ordinary first batch item",
+                    content = "This item remains queued and is claimed before the committed second item."
+                )
+                manager.enqueueData(
+                    source = "persistence-test",
+                    title = "Committed second batch item",
+                    content = "This item already has a durable optimizer commit and must never enter processBatch."
+                )
+                awaitPersistence(manager)
 
-            val claimedFirstItem = manager.popNext()
-            assertEquals(firstItem.id, claimedFirstItem?.id)
-            assertEquals(TrainingStatus.QUEUED, claimedFirstItem?.status)
+                val queuedItems = manager.nextQueue.value.sortedBy(TrainingData::timestamp)
+                assertEquals(2, queuedItems.size)
+                val firstItem = queuedItems[0]
+                val committedItem = queuedItems[1]
+                repository.saveTrainingItem(
+                    committedItem.copy(status = TrainingStatus.OPTIMIZER_COMMITTED)
+                )
 
-            val batchClaim = manager.popNext(expectedStatus = TrainingStatus.QUEUED)
+                val claimedFirstItem = manager.popNext()
+                assertEquals(firstItem.id, claimedFirstItem?.id)
+                assertEquals(TrainingStatus.QUEUED, claimedFirstItem?.status)
 
-            assertNull(
-                "A durable optimizer commit must not be returned to the QUEUED-only batch collector.",
-                batchClaim
-            )
-            assertEquals(
-                listOf(committedItem.id),
-                manager.nextQueue.value.map(TrainingData::id)
-            )
-            assertEquals(
-                TrainingStatus.OPTIMIZER_COMMITTED,
-                manager.nextQueue.value.single().status
-            )
+                val batchClaim = manager.popNext(expectedStatus = TrainingStatus.QUEUED)
 
-            val separateFinalizationClaim = manager.popNext()
+                assertNull(
+                    "A durable optimizer commit must not be returned to the QUEUED-only batch collector.",
+                    batchClaim
+                )
+                assertEquals(
+                    listOf(committedItem.id),
+                    manager.nextQueue.value.map(TrainingData::id)
+                )
+                assertEquals(
+                    TrainingStatus.OPTIMIZER_COMMITTED,
+                    manager.nextQueue.value.single().status
+                )
 
-            assertEquals(committedItem.id, separateFinalizationClaim?.id)
-            assertEquals(
-                TrainingStatus.OPTIMIZER_COMMITTED,
-                separateFinalizationClaim?.status
-            )
-            assertTrue(manager.nextQueue.value.isEmpty())
-            assertEquals(0, manager.totalStepsExecuted.value)
+                val separateFinalizationClaim = manager.popNext()
+
+                assertEquals(committedItem.id, separateFinalizationClaim?.id)
+                assertEquals(
+                    TrainingStatus.OPTIMIZER_COMMITTED,
+                    separateFinalizationClaim?.status
+                )
+                assertTrue(manager.nextQueue.value.isEmpty())
+                assertEquals(0, manager.totalStepsExecuted.value)
+            } finally {
+                // Release only after all explicit claims and assertions have completed.
+                releaseWorker.complete(Unit)
+            }
         }
     }
 
@@ -633,6 +649,7 @@ class TrainingManagerPersistenceTest {
     private suspend fun withTrainingManager(
         onCommitBoundary: (TrainingCommitBoundary) -> Unit = {},
         onWorkerStartup: suspend () -> Unit = {},
+        onWorkerReady: suspend () -> Unit = {},
         initiallyPaused: Boolean = false,
         test: suspend (
             ArgusDatabase,
@@ -718,7 +735,8 @@ class TrainingManagerPersistenceTest {
                 repository = repository,
                 onCommitBoundary = onCommitBoundary,
                 initiallyPaused = initiallyPaused,
-                onWorkerStartup = onWorkerStartup
+                onWorkerStartup = onWorkerStartup,
+                onWorkerReady = onWorkerReady
             )
             manager = activeManager
             test(database, repository, activeManager)
