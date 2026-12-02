@@ -206,4 +206,68 @@ class CorpusTokenizerSamplingTest {
         }
     }
 
+    @Test
+    fun tokenizerSamplingPublishesProgressForEveryBoundedQueryPage() = runTest {
+        val context: Context = ApplicationProvider.getApplicationContext()
+        val database = Room.inMemoryDatabaseBuilder(
+            context,
+            ArgusDatabase::class.java
+        ).allowMainThreadQueries().build()
+
+        try {
+            val documentId = "paged-tokenizer-sampling"
+            val chunkCount = 130
+            val document = CorpusDocumentEntity(
+                id = documentId,
+                contentFingerprint = "paged-tokenizer-sampling-fingerprint",
+                fingerprintAlgorithm = "SHA-256",
+                source = "Tokenizer pagination regression test",
+                title = "Paged tokenizer samples",
+                language = "en",
+                canonicalUrl = null,
+                characterCount = chunkCount * 32,
+                chunkCount = chunkCount,
+                datasetSplit = "TRAIN",
+                validationText = null,
+                plannedEpochs = 1,
+                rightsStatus = "UNVERIFIED",
+                status = "READY",
+                createdAtEpochMs = 3L,
+                lastTrainedAtEpochMs = null,
+                completedPassCount = 0
+            )
+            assertTrue(database.corpusDao().insertDocument(document) > 0L)
+            database.corpusDao().insertChunks(
+                (1..chunkCount).map { index ->
+                    val content = "sample-$index"
+                    CorpusChunkEntity(
+                        id = "$documentId:$index",
+                        documentId = documentId,
+                        chunkIndex = index,
+                        content = content,
+                        characterCount = content.length
+                    )
+                }
+            )
+
+            val progress = mutableListOf<Pair<Int, Int>>()
+            val result = ArgusRepository(context, database).getTokenizerCorpusSamples(
+                documentId = documentId,
+                maxSampleChunks = chunkCount,
+                maxCharactersPerChunk = 64,
+                onProgress = { processed, total -> progress.add(processed to total) }
+            )
+
+            assertEquals(chunkCount, result.totalChunkCount)
+            assertEquals(chunkCount, result.samples.size)
+            assertEquals((1..chunkCount).toList(), result.samples.map { it.chunkIndex })
+            assertEquals(
+                listOf(64 to 130, 128 to 130, 130 to 130),
+                progress
+            )
+        } finally {
+            database.close()
+        }
+    }
+
 }

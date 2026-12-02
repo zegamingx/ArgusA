@@ -65,6 +65,14 @@ data class ConversationValidationCase(
     }
 }
 
+data class ConversationValidationProgress(
+    val completedTurns: Int,
+    val totalTurns: Int,
+    val currentCaseId: String,
+    val currentTurnIndex: Int,
+    val isGenerating: Boolean
+)
+
 data class ConversationalValidationThresholds(
     val minimumFactCoverage: Float = 0.70f,
     val minimumInstructionCompliance: Float = 0.80f,
@@ -622,6 +630,7 @@ object ConversationalValidationEvaluator {
     suspend fun evaluate(
         cases: List<ConversationValidationCase>,
         thresholds: ConversationalValidationThresholds = ConversationalValidationThresholds(),
+        onProgress: (ConversationValidationProgress) -> Unit = {},
         generate: suspend (conversationPrompt: String) -> String
     ): ConversationalValidationReport {
         require(cases.isNotEmpty()) { "At least one conversational validation case is required." }
@@ -639,6 +648,8 @@ object ConversationalValidationEvaluator {
         var forbiddenClaimCount = 0
         var matchedForbiddenClaimCount = 0
         var turnCount = 0
+        val totalTurns = cases.sumOf { case -> case.turns.size }
+        var completedTurns = 0
         val turnResults = mutableListOf<ConversationValidationTurnResult>()
 
         for (case in cases) {
@@ -648,6 +659,18 @@ object ConversationalValidationEvaluator {
                 conversation.append(Tokenizer.USER_TOKEN)
                     .append(' ')
                     .append(turn.userPrompt.trim())
+
+                // Report before generation so a slow local decode is visible instead
+                // of leaving the preparation status apparently idle.
+                onProgress(
+                    ConversationValidationProgress(
+                        completedTurns = completedTurns,
+                        totalTurns = totalTurns,
+                        currentCaseId = case.id,
+                        currentTurnIndex = turnIndex,
+                        isGenerating = true
+                    )
+                )
 
                 // The previous generated assistant turn is retained in context. Expected
                 // facts remain fixed in the suite and are never inferred from generated text.
@@ -687,6 +710,16 @@ object ConversationalValidationEvaluator {
                     instructionCheckCount = instructionResults.size,
                     forbiddenClaimCount = turn.forbiddenClaims.size,
                     matchedForbiddenClaimCount = matchedForbidden
+                )
+                completedTurns++
+                onProgress(
+                    ConversationValidationProgress(
+                        completedTurns = completedTurns,
+                        totalTurns = totalTurns,
+                        currentCaseId = case.id,
+                        currentTurnIndex = turnIndex,
+                        isGenerating = false
+                    )
                 )
             }
         }

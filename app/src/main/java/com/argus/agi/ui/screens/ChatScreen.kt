@@ -107,6 +107,7 @@ fun ChatScreen(viewModel: ArgusViewModel) {
     val isGrpoTraining by viewModel.isGrpoTraining.collectAsStateWithLifecycle()
     val grpoProgress by viewModel.grpoProgress.collectAsStateWithLifecycle()
     val streamedImportProgress by viewModel.streamedImportProgress.collectAsStateWithLifecycle()
+    val trainingPipelineProgress by viewModel.trainingPipelineProgress.collectAsStateWithLifecycle()
     val isListening by viewModel.isListeningVoice.collectAsStateWithLifecycle()
     val isSpeaking by viewModel.isSpeaking.collectAsStateWithLifecycle()
     val isAutoSpeak by viewModel.isAutoSpeakEnabled.collectAsStateWithLifecycle()
@@ -413,6 +414,84 @@ fun ChatScreen(viewModel: ArgusViewModel) {
                             }
                         }
                     }
+                }
+            }
+        }
+
+        if (trainingPipelineProgress.stage != com.argus.agi.model.TrainingPipelineStage.WAITING) {
+            val pipelineColor = when (trainingPipelineProgress.stage) {
+                com.argus.agi.model.TrainingPipelineStage.FAILED,
+                com.argus.agi.model.TrainingPipelineStage.PAUSED,
+                com.argus.agi.model.TrainingPipelineStage.TOKENIZER_FALLBACK -> ArgusWarning
+                else -> ArgusCyanPrimary
+            }
+            Surface(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp),
+                shape = RoundedCornerShape(14.dp),
+                color = ArgusSurfaceVariant
+            ) {
+                Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = trainingPipelineProgress.stage.displayName,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = pipelineColor,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = trainingPipelineProgress.documentTitle
+                                    ?.takeIf(String::isNotBlank)
+                                    ?: "Local training queue",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = ArgusTextPrimary,
+                                maxLines = 1
+                            )
+                        }
+                        val fraction = trainingPipelineProgress.fraction
+                        val isProblemStage = trainingPipelineProgress.stage in setOf(
+                            com.argus.agi.model.TrainingPipelineStage.FAILED,
+                            com.argus.agi.model.TrainingPipelineStage.PAUSED,
+                            com.argus.agi.model.TrainingPipelineStage.TOKENIZER_FALLBACK
+                        )
+                        when {
+                            fraction != null -> Text(
+                                text = "${(fraction * 100f).toInt()}%",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = pipelineColor,
+                                fontFamily = FontFamily.Monospace
+                            )
+                            isProblemStage -> Text(
+                                text = "Attention",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = pipelineColor
+                            )
+                            else -> CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                color = pipelineColor,
+                                strokeWidth = 2.dp
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    val fraction = trainingPipelineProgress.fraction
+                    if (fraction != null) {
+                        LinearProgressIndicator(
+                            progress = { fraction.coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth().height(4.dp),
+                            color = pipelineColor
+                        )
+                    }
+                    Text(
+                        text = trainingPipelineProgress.detail,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ArgusTextSecondary,
+                        maxLines = 3
+                    )
                 }
             }
         }

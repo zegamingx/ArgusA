@@ -86,6 +86,7 @@ fun NeuralCoreScreen(viewModel: ArgusViewModel) {
     val trainingMetrics by viewModel.trainingMetrics.collectAsStateWithLifecycle()
     val activeDoc by viewModel.activeDocument.collectAsStateWithLifecycle()
     val tokenizerTraining by viewModel.tokenizerTrainingProgress.collectAsStateWithLifecycle()
+    val trainingPipelineProgress by viewModel.trainingPipelineProgress.collectAsStateWithLifecycle()
     val conversationalValidation by viewModel.conversationalValidationState.collectAsStateWithLifecycle()
     val vocabSize = trainingMetrics.vocabularySize
     val worldEntities by viewModel.worldEntities.collectAsStateWithLifecycle()
@@ -635,6 +636,53 @@ fun NeuralCoreScreen(viewModel: ArgusViewModel) {
                             color = ArgusCyanGlow,
                             fontFamily = FontFamily.Monospace
                         )
+                        if (
+                            trainingPipelineProgress.stage != com.argus.agi.model.TrainingPipelineStage.WAITING &&
+                            trainingPipelineProgress.stage != com.argus.agi.model.TrainingPipelineStage.PREPARING_TOKENIZER_CORPUS &&
+                            trainingPipelineProgress.stage != com.argus.agi.model.TrainingPipelineStage.TRAINING_TOKENIZER
+                        ) {
+                            val pipelineColor = when (trainingPipelineProgress.stage) {
+                                com.argus.agi.model.TrainingPipelineStage.FAILED,
+                                com.argus.agi.model.TrainingPipelineStage.PAUSED,
+                                com.argus.agi.model.TrainingPipelineStage.TOKENIZER_FALLBACK -> ArgusWarning
+                                else -> ArgusCyanPrimary
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(Color.White.copy(alpha = 0.035f), RoundedCornerShape(10.dp))
+                                    .padding(10.dp)
+                            ) {
+                                Text(
+                                    text = trainingPipelineProgress.stage.displayName,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = pipelineColor,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                trainingPipelineProgress.documentTitle?.let { title ->
+                                    Text(
+                                        text = title,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = ArgusTextSecondary,
+                                        maxLines = 1
+                                    )
+                                }
+                                Text(
+                                    text = trainingPipelineProgress.detail,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = ArgusTextSecondary,
+                                    maxLines = 3
+                                )
+                                trainingPipelineProgress.fraction?.let { fraction ->
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    LinearProgressIndicator(
+                                        progress = { fraction.coerceIn(0f, 1f) },
+                                        modifier = Modifier.fillMaxWidth().height(4.dp),
+                                        color = pipelineColor
+                                    )
+                                }
+                            }
+                        }
                         tokenizerTraining?.let { status ->
                             val bpe = status.progress
                             val bpeColor = when (bpe.stage) {
@@ -680,7 +728,11 @@ fun NeuralCoreScreen(viewModel: ArgusViewModel) {
                                     color = bpeColor
                                 )
                                 Text(
-                                    text = "${bpe.learnedMerges}/${bpe.targetMerges} new merge rules • Vocabulary ${bpe.vocabularySize}",
+                                    text = if (bpe.stage == com.argus.agi.model.TokenizerTrainingStage.PREPARING_CORPUS) {
+                                        "Corpus samples ${bpe.processedItems}/${bpe.totalItems} • Vocabulary ${bpe.vocabularySize}"
+                                    } else {
+                                        "${bpe.learnedMerges}/${bpe.targetMerges} new merge rules • Vocabulary ${bpe.vocabularySize}"
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = ArgusTextMuted,
                                     fontFamily = FontFamily.Monospace
