@@ -209,6 +209,8 @@ class TrainingManagerPersistenceTest {
     @Test
     fun committedSecondItemIsDeferredFromQueuedOnlyBatchForSeparateFinalization() = runBlocking {
         withTrainingManager(initiallyPaused = true) { _, repository, manager ->
+            // Wait for startup reconciliation before manually claiming queue entries.
+            manager.awaitTrainingWorkerReady()
             manager.pauseTraining()
             manager.enqueueData(
                 source = "persistence-test",
