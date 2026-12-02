@@ -226,7 +226,8 @@ class TrainingManager internal constructor(
     private val onCommitBoundary: (TrainingCommitBoundary) -> Unit = {},
     private val initiallyPaused: Boolean = false,
     private val onWorkerStartup: suspend () -> Unit = {},
-    private val userPauseRequestedAtStartup: () -> Boolean = { initiallyPaused }
+    private val userPauseRequestedAtStartup: () -> Boolean = { initiallyPaused },
+    private val onWorkerReady: suspend () -> Unit = {}
 ) : Closeable {
 
     private val appContext = context.applicationContext
@@ -3617,6 +3618,9 @@ class TrainingManager internal constructor(
         }
 
         startupGate.complete(Unit)
+        // Tests can hold the worker after startup reconciliation but before its
+        // first database refill or queue claim, making manual claims deterministic.
+        onWorkerReady()
         while (currentCoroutineContext().isActive && !closed) {
                 refillPendingQueueFromDatabase()
                 if (_isTrainingPaused.value) {
